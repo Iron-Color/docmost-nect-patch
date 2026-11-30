@@ -3,7 +3,7 @@
 この手順は、Docker Composeで稼働しているDocmost Community Editionを
 Docmost Nect Patchへ更新する場合を対象にしています。
 
-対象リリースは[v0.98.0-nect.1](https://github.com/Iron-Color/docmost-nect-patch/releases/tag/v0.98.0-nect.1)です。
+対象リリースは[v0.98.0-nect.2](https://github.com/Iron-Color/docmost-nect-patch/releases/tag/v0.98.0-nect.2)です。
 公式Docmost v0.98.0、ページ内OpenAPIドキュメント表示、閲覧制限付き共有を含みます。
 既存のDB移行順序との互換性を維持し、公式版・旧派生版からの更新と新規導入を検証済みです。
 
@@ -20,7 +20,7 @@ docmostサービスのimageを次の固定ダイジェストへ変更します�
 
     services:
       docmost:
-        image: ghcr.io/iron-color/docmost-nect-patch@sha256:5348a4e2179f2ea0c230ef65c0c38745302e9039d0645736438f052f21f61a56
+        image: ghcr.io/iron-color/docmost-nect-patch@sha256:a579945a750ff23b97441ec69ff11521cb4b1da3741d7dfccbc424b7faf51292
 
 db、redis、volumes、APP_SECRET、データベースのパスワードは変更しません。
 docmostサービスにbuild設定がある場合は削除します。
