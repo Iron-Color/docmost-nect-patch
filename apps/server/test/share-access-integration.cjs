@@ -187,6 +187,60 @@ async function run(db) {
     new Set([independent.id]),
   );
   assert.equal(await canAccess(siblingShare), true);
+  // Do not let unsharing an ancestor or moving its child remove an inherited
+  // audience constraint while another link covers the same content.
+  await assert.rejects(
+    () =>
+      db
+        .transaction()
+        .execute((trx) =>
+          shareAccess.assertCanRemoveProtectedShare(rootShare, trx),
+        ),
+    { status: 400 },
+  );
+  await assert.rejects(
+    () =>
+      db
+        .transaction()
+        .execute((trx) =>
+          shareAccess.assertMovePreservesAudience(
+            child.id,
+            workspace.id,
+            null,
+            trx,
+          ),
+        ),
+    { status: 400 },
+  );
+  await assert.rejects(
+    () =>
+      db
+        .transaction()
+        .execute((trx) =>
+          shareAccess.assertMovePreservesAudience(
+            child.id,
+            workspace.id,
+            independent.id,
+            trx,
+          ),
+        ),
+    { status: 400 },
+  );
+  await db
+    .transaction()
+    .execute((trx) =>
+      shareAccess.assertMovePreservesAudience(
+        grandchild.id,
+        workspace.id,
+        child.id,
+        trx,
+      ),
+    );
+  await db
+    .transaction()
+    .execute((trx) =>
+      shareAccess.assertMovePreservesAudience(root.id, workspace.id, null, trx),
+    );
   await assert.rejects(
     () => shareAccess.assertShareAccess(rootShare.key, workspace.id),
     { status: 403 },
@@ -236,6 +290,15 @@ async function run(db) {
     accessMode: 'password',
     password: 'fixture-nested-password',
   });
+  await assert.rejects(
+    () =>
+      db
+        .transaction()
+        .execute((trx) =>
+          shareAccess.assertCanRemoveProtectedShare(childShare, trx),
+        ),
+    { status: 400 },
+  );
   assert.equal(await canAccess(childShare, passwordGrant.request), false);
   const nestedGrant = fakeReply();
   await shareAccess.unlock(
