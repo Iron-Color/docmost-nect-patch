@@ -51,4 +51,4 @@ jobs:
       - run: pnpm --filter client run build
       - run: pnpm --filter client run test
       - name: Check fork features and page serialization
-        run: pnpm --filter server run test --runInBand --testPathPatterns='user-owned-spaces|discord-registration|discord-share-auth|discord-browser-binding|share-access|environment.validation|collaboration/openapi'
+        run: pnpm --filter server run test --runInBand --testPathPatterns='user-owned-spaces|discord-registration|discord-share-auth|discord-browser-binding|share/(share-access|share\.service|share\.controller)|search/search\.controller|public-space/public-space\.service|attachment/attachment\.controller|environment.validation|collaboration/openapi'

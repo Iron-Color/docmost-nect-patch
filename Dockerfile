@@ -65,6 +65,7 @@ ENV SOURCE_CODE_URL="${SOURCE_CODE_URL}" \
     SOURCE_CODE_REVISION="${SOURCE_CODE_REVISION}"
 
 RUN apt-get update \
+  && apt-get upgrade -y --no-install-recommends \
   && apt-get install -y --no-install-recommends curl bash \
   && rm -rf /var/lib/apt/lists/*
 

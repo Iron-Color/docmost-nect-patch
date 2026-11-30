@@ -15,9 +15,16 @@ jobs:
     permissions:
       contents: read
 
-  release:
+  build:
     needs: verify
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image.outputs.name }}
+      digest: ${{ steps.build.outputs.digest }}
+      revision: ${{ steps.source.outputs.sha }}
     steps:
       - name: Checkout tagged commit
         uses: actions/checkout@v4
@@ -73,6 +80,7 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64
+          pull: true
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -99,11 +107,61 @@ jobs:
           expected_version="${expected_version%-nect.*}"
           test "$(docker run --rm --network none --entrypoint node "$IMAGE" -p "require('/app/package.json').version")" = "$expected_version"
 
+  scan:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Install checksum-pinned Trivy CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/trivy_0.76.2_Linux-64bit.tar.gz"
+          curl --fail --show-error --silent --location --retry 3 \
+            https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz \
+            --output "$archive"
+          echo "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/trivy-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/trivy-bin" trivy
+          "$RUNNER_TEMP/trivy-bin/trivy" --version
+          echo "$RUNNER_TEMP/trivy-bin" >> "$GITHUB_PATH"
+
+      # Only the newly built public digest is scanned. No checkout or write
+      # credentials are needed for this job.
+      - name: Report high and critical vulnerabilities on both platforms
+        shell: bash
+        env:
+          IMAGE: ${{ needs.build.outputs.image }}@${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          for platform in linux/amd64 linux/arm64; do
+            trivy image --image-src remote --platform "$platform" --scanners vuln \
+              --severity HIGH,CRITICAL --format table --exit-code 0 --timeout 10m "$IMAGE"
+          done
+
+      - name: Reject fixable high and critical vulnerabilities
+        shell: bash
+        env:
+          IMAGE: ${{ needs.build.outputs.image }}@${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          for platform in linux/amd64 linux/arm64; do
+            trivy image --image-src remote --platform "$platform" --scanners vuln \
+              --severity HIGH,CRITICAL --format table --ignore-unfixed --exit-code 1 \
+              --timeout 10m "$IMAGE"
+          done
+
+  publish:
+    needs: [build, scan]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           body: |
-            Container image: `${{ steps.image.outputs.name }}:${{ github.ref_name }}`
-            Digest: `${{ steps.build.outputs.digest }}`
-            Source commit: `${{ steps.source.outputs.sha }}`
+            Container image: `${{ needs.build.outputs.image }}:${{ github.ref_name }}`
+            Digest: `${{ needs.build.outputs.digest }}`
+            Source commit: `${{ needs.build.outputs.revision }}`
