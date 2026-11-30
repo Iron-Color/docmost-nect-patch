@@ -28,7 +28,10 @@ async function main() {
   for (const name of [...downstream, ...upstream096]) assert.ok(migrations[name], name);
   // Keep historical fixtures fixed when future upstream migrations are added.
   const official096 = Object.fromEntries(Object.entries(migrations).filter(([name]) => name <= '20260904T171920-public-spaces' && !downstream.has(name)));
+  const official097 = Object.fromEntries(Object.entries(migrations).filter(([name]) => name <= '20260905T126412-integrations' && !downstream.has(name)));
+  const official098 = Object.fromEntries(Object.entries(migrations).filter(([name]) => name <= '20261118T230128-base-forms-calendar' && !downstream.has(name)));
   const fork095 = Object.fromEntries(Object.entries(migrations).filter(([name]) => name <= '20260825T022612-oauth' || downstream.has(name)));
+  const fork096 = Object.fromEntries(Object.entries(migrations).filter(([name]) => name <= '20260904T171920-public-spaces' || downstream.has(name)));
   const provider = (items) => ({ getMigrations: async () => items });
   const migrate = async (db, items, options = {}) => {
     const result = await new Migrator({ db, provider: provider(items), ...options }).migrateToLatest();
@@ -38,7 +41,7 @@ async function main() {
   const history = (db) => db.selectFrom('kysely_migration').selectAll().orderBy('name').execute();
 
   try {
-    for (const fixture of ['official-0.96', 'fork-0.95', 'fresh']) {
+    for (const fixture of ['official-0.96', 'official-0.97', 'official-0.98', 'fork-0.95', 'fork-0.96', 'fresh']) {
       const databaseName = 'docmost_migration_test_' + randomBytes(6).toString('hex');
       // databaseName is generated exclusively from this fixed prefix and hex.
       await admin.unsafe(`CREATE DATABASE "${databaseName}"`);
@@ -49,12 +52,24 @@ async function main() {
         let page;
         let space;
         if (fixture !== 'fresh') {
-          await migrate(db, fixture === 'official-0.96' ? official096 : fork095);
+          if (fixture === 'fork-0.96') {
+            // Match a production official 0.96 installation upgraded to the
+            // fork: custom migrations were applied after public-spaces.
+            await migrate(db, official096);
+            await migrate(db, fork096, migrationOptions);
+          } else {
+            await migrate(db, {
+              'official-0.96': official096,
+              'official-0.97': official097,
+              'official-0.98': official098,
+              'fork-0.95': fork095,
+            }[fixture]);
+          }
           existing = await history(db);
           const workspace = await db.insertInto('workspaces').values({ name: 'Migration fixture', hostname: 'upgrade-fixture' }).returning('id').executeTakeFirstOrThrow();
           const user = await db.insertInto('users').values({ name: 'Fixture user', email: 'upgrade@example.invalid', workspace_id: workspace.id }).returning('id').executeTakeFirstOrThrow();
           space = await db.insertInto('spaces').values({ name: 'Keep this space', slug: 'keep-space', workspace_id: workspace.id, creator_id: user.id,
-            ...(fixture === 'fork-0.95' ? { is_user_owned: true } : {}),
+            ...(fixture.startsWith('fork-') ? { is_user_owned: true } : {}),
           }).returning('id').executeTakeFirstOrThrow();
           page = await db.insertInto('pages').values({ title: 'Keep this page', slug_id: 'keep-page', space_id: space.id, workspace_id: workspace.id, creator_id: user.id, text_content: 'Preserve existing content' }).returning('id').executeTakeFirstOrThrow();
           // Reproduce the production failure before enabling the fork policy.
@@ -78,7 +93,7 @@ async function main() {
         if (page) {
           const kept = await db.selectFrom('pages').select(['title', 'text_content']).where('id', '=', page.id).executeTakeFirstOrThrow();
           assert.deepEqual(kept, { title: 'Keep this page', text_content: 'Preserve existing content' });
-          assert.equal((await db.selectFrom('spaces').select('is_user_owned').where('id', '=', space.id).executeTakeFirstOrThrow()).is_user_owned, fixture === 'fork-0.95');
+          assert.equal((await db.selectFrom('spaces').select('is_user_owned').where('id', '=', space.id).executeTakeFirstOrThrow()).is_user_owned, fixture.startsWith('fork-'));
         }
         assert.deepEqual((await migrate(db, migrations, migrationOptions)).results, [], 'Restart must not rerun migrations');
         const missing = { ...migrations };

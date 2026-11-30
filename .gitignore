@@ -49,3 +49,4 @@ lerna-debug.log*
 # Workspace-local package manager caches
 /.corepack
 /.pnpm-home
+/.pnpm-store

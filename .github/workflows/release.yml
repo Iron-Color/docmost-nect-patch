@@ -75,6 +75,8 @@ jobs:
             SOURCE_CODE_REVISION=${{ steps.source.outputs.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          provenance: mode=max
+          sbom: true
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
