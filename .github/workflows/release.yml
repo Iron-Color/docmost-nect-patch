@@ -10,7 +10,13 @@ permissions:
   packages: write
 
 jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+    permissions:
+      contents: read
+
   release:
+    needs: verify
     runs-on: ubuntu-latest
     steps:
       - name: Checkout tagged commit
@@ -77,6 +83,21 @@ jobs:
           cache-to: type=gha,mode=max
           provenance: mode=max
           sbom: true
+
+      - name: Verify server updater runtime contract
+        shell: bash
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}
+          EXPECTED_REVISION: ${{ steps.source.outputs.sha }}
+        run: |
+          docker pull "$IMAGE"
+          test "$(docker image inspect "$IMAGE" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$EXPECTED_REVISION"
+          test "$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint id "$IMAGE" -u)" = "1000"
+          test "$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint id "$IMAGE" -g)" = "1000"
+          docker run --rm --network none --entrypoint sh "$IMAGE" -ec 'test -w /app/data/storage'
+          expected_version="${GITHUB_REF_NAME#v}"
+          expected_version="${expected_version%-nect.*}"
+          test "$(docker run --rm --network none --entrypoint node "$IMAGE" -p "require('/app/package.json').version")" = "$expected_version"
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2

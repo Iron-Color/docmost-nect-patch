@@ -12,6 +12,8 @@ describe('user-owned spaces', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any,
+      {} as any,
     );
     const user = { id: 'user-1', role: 'member' } as any;
     const workspace = { id: 'workspace-1' } as any;
@@ -134,6 +136,13 @@ describe('user-owned spaces', () => {
       'space-1',
       { trx },
     );
+    expect(repos.collab.recheckAccess).toHaveBeenCalledWith({
+      userIds: ['other-1'],
+    });
+    expect(repos.ws.removeUsersWithoutSpaceAccess).toHaveBeenCalledWith(
+      ['other-1'],
+      ['space-1'],
+    );
   });
 
   it('allows removing an admin group when another admin remains', async () => {
@@ -252,6 +261,8 @@ function setupMembership(space: Record<string, unknown> = {}) {
       deleteByUsersWithoutSpaceAccess: jest.fn().mockResolvedValue(undefined),
     },
     audit: { log: jest.fn() },
+    ws: { removeUsersWithoutSpaceAccess: jest.fn().mockResolvedValue(undefined) },
+    collab: { recheckAccess: jest.fn().mockResolvedValue(undefined) },
   };
 
   const service = new SpaceMemberService(
@@ -266,6 +277,8 @@ function setupMembership(space: Record<string, unknown> = {}) {
       }),
     } as any,
     repos.audit as any,
+    repos.ws as any,
+    repos.collab as any,
   );
   return { service, repos, trx };
 }
