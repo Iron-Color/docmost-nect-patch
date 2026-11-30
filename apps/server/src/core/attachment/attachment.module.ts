@@ -6,9 +6,16 @@ import { UserModule } from '../user/user.module';
 import { WorkspaceModule } from '../workspace/workspace.module';
 import { AttachmentProcessor } from './processors/attachment.processor';
 import { TokenModule } from '../auth/token.module';
+import { ShareAccessModule } from '../share/share-access.module';
 
 @Module({
-  imports: [StorageModule, UserModule, WorkspaceModule, TokenModule],
+  imports: [
+    StorageModule,
+    UserModule,
+    WorkspaceModule,
+    TokenModule,
+    ShareAccessModule,
+  ],
   controllers: [AttachmentController],
   providers: [AttachmentService, AttachmentProcessor],
   exports: [AttachmentService],

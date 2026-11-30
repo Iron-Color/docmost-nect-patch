@@ -161,24 +161,27 @@ export class PageService {
       ydoc = createYdocFromJson(prosemirrorJson);
     }
 
-    const page = await this.pageRepo.insertPage({
-      slugId: generateSlugId(),
-      title: createPageDto.title,
-      position: await this.nextPagePosition(
-        createPageDto.spaceId,
-        parentPageId,
-      ),
-      icon: createPageDto.icon,
-      parentPageId: parentPageId,
-      spaceId: createPageDto.spaceId,
-      creatorId: userId,
-      workspaceId: workspaceId,
-      lastUpdatedById: userId,
-      isBase,
-      content,
-      textContent,
-      ydoc,
-    }, trx);
+    const page = await this.pageRepo.insertPage(
+      {
+        slugId: generateSlugId(),
+        title: createPageDto.title,
+        position: await this.nextPagePosition(
+          createPageDto.spaceId,
+          parentPageId,
+        ),
+        icon: createPageDto.icon,
+        parentPageId: parentPageId,
+        spaceId: createPageDto.spaceId,
+        creatorId: userId,
+        workspaceId: workspaceId,
+        lastUpdatedById: userId,
+        isBase,
+        content,
+        textContent,
+        ydoc,
+      },
+      trx,
+    );
 
     if (trx) {
       // Add the watcher inside the caller's transaction so the async worker
@@ -436,7 +439,10 @@ export class PageService {
     if (fields.coverPhoto === undefined) return;
 
     const attachmentId = getCoverAttachmentId(page.coverPhoto);
-    if (!attachmentId || attachmentId === getCoverAttachmentId(fields.coverPhoto)) {
+    if (
+      !attachmentId ||
+      attachmentId === getCoverAttachmentId(fields.coverPhoto)
+    ) {
       return;
     }
 
@@ -592,6 +598,12 @@ export class PageService {
       if (currentRootPage.spaceId !== rootPage.spaceId) {
         throw new ConflictException('Page location changed; retry the move');
       }
+      await this.shareService.assertMovePreservesShareAudience(
+        currentRootPage.id,
+        currentRootPage.workspaceId,
+        null,
+        trx,
+      );
 
       const allPages = await this.pageRepo.getPageAndDescendants(
         currentRootPage.id,
@@ -613,6 +625,12 @@ export class PageService {
 
       // Orphan inaccessible child pages (make them root pages in original space)
       for (const page of pagesToOrphan) {
+        await this.shareService.assertMovePreservesShareAudience(
+          page.id,
+          currentRootPage.workspaceId,
+          null,
+          trx,
+        );
         const orphanPosition = await this.nextPagePosition(
           currentRootPage.spaceId,
           null,
@@ -657,6 +675,19 @@ export class PageService {
           : [];
       const trashedPageIds = trashedPages.map((p) => p.id);
       const allPageIdsToMove = [...pageIdsToMove, ...trashedPageIds];
+      if (!sharingAllowed && allPageIdsToMove.length) {
+        const protectedShare = await trx
+          .selectFrom('shareAccessPolicies as policy')
+          .innerJoin('shares as s', 's.id', 'policy.shareId')
+          .select('policy.shareId')
+          .where('s.pageId', 'in', allPageIdsToMove)
+          .limit(1)
+          .executeTakeFirst();
+        if (protectedShare)
+          throw new BadRequestException(
+            'Cannot move a protected share into a space with public sharing disabled',
+          );
+      }
 
       // Update root page
       const nextPosition = await this.nextPagePosition(spaceId, null, trx);
@@ -889,7 +920,11 @@ export class PageService {
             );
           });
 
-        const coverPhoto = remapCopiedCover(page.coverPhoto, copiedAttachmentIds, uuid7);
+        const coverPhoto = remapCopiedCover(
+          page.coverPhoto,
+          copiedAttachmentIds,
+          uuid7,
+        );
 
         // Update internal page links in mention nodes
         prosemirrorDoc.descendants((node: PMNode) => {
@@ -1122,10 +1157,7 @@ export class PageService {
     }
 
     const mayLoseAccess = await executeTx(this.db, async (trx) => {
-      await this.pageRepo.lockPageHierarchySpaces(
-        [movedPage.spaceId],
-        trx,
-      );
+      await this.pageRepo.lockPageHierarchySpaces([movedPage.spaceId], trx);
 
       const currentPage = await this.pageRepo.findById(movedPage.id, { trx });
       if (!currentPage || currentPage.deletedAt) {
@@ -1163,6 +1195,15 @@ export class PageService {
           }
           parentPageId = parentPage.id;
         }
+      }
+
+      if (parentPageId !== undefined) {
+        await this.shareService.assertMovePreservesShareAudience(
+          currentPage.id,
+          currentPage.workspaceId,
+          parentPageId,
+          trx,
+        );
       }
 
       await this.pageRepo.updatePage(
@@ -1403,7 +1444,8 @@ export class PageService {
     format: ContentFormat,
     context: 'page' | 'template' = 'page',
   ): Promise<any> {
-    const extensions = context === 'template' ? templateExtensions : tiptapExtensions;
+    const extensions =
+      context === 'template' ? templateExtensions : tiptapExtensions;
     let prosemirrorJson: any;
 
     switch (format) {

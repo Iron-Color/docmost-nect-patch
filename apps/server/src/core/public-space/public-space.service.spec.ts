@@ -52,7 +52,12 @@ function makeService(overrides: any = {}) {
     ...overrides.pagePermissionRepo,
   };
   const shareService = {
-    updatePublicAttachments: jest.fn().mockImplementation(async (p) => p.content),
+    filterPublicPageIds: jest
+      .fn()
+      .mockImplementation(async (ids: string[]) => new Set(ids)),
+    updatePublicAttachments: jest
+      .fn()
+      .mockImplementation(async (p) => p.content),
     updatePublicCoverPhoto: jest
       .fn()
       .mockImplementation(async (p) => p.coverPhoto),
@@ -67,7 +72,9 @@ function makeService(overrides: any = {}) {
   };
 
   const licenseCheckService = {
-    resolveFeatures: jest.fn().mockReturnValue([Feature.PUBLIC_SPACE_APPEARANCE]),
+    resolveFeatures: jest
+      .fn()
+      .mockReturnValue([Feature.PUBLIC_SPACE_APPEARANCE]),
     ...overrides.licenseCheckService,
   };
 
@@ -208,7 +215,11 @@ describe('PublicSpaceService', () => {
         },
       });
       await expect(
-        service.getPublicPage('handbook', 'abc123XYZ0', makeWorkspace(optInSettings)),
+        service.getPublicPage(
+          'handbook',
+          'abc123XYZ0',
+          makeWorkspace(optInSettings),
+        ),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -219,7 +230,11 @@ describe('PublicSpaceService', () => {
         },
       });
       await expect(
-        service.getPublicPage('handbook', 'abc123XYZ0', makeWorkspace(optInSettings)),
+        service.getPublicPage(
+          'handbook',
+          'abc123XYZ0',
+          makeWorkspace(optInSettings),
+        ),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -230,7 +245,9 @@ describe('PublicSpaceService', () => {
         undefined,
         makeWorkspace(optInSettings),
       );
-      expect(pageRepo.getFirstUnrestrictedRootPage).toHaveBeenCalledWith(SPACE_ID);
+      expect(pageRepo.getFirstUnrestrictedRootPage).toHaveBeenCalledWith(
+        SPACE_ID,
+      );
       expect(result.page.id).toBe('page1');
     });
 
@@ -342,7 +359,8 @@ describe('PublicSpaceService', () => {
         makeWorkspace(optInSettings),
       );
 
-      const accessSet = transclusionService.lookupWithAccessSet.mock.calls[0][1];
+      const accessSet =
+        transclusionService.lookupWithAccessSet.mock.calls[0][1];
       expect(Array.from(accessSet)).toEqual([]);
     });
 
@@ -359,7 +377,8 @@ describe('PublicSpaceService', () => {
         makeWorkspace(optInSettings),
       );
 
-      const accessSet = transclusionService.lookupWithAccessSet.mock.calls[0][1];
+      const accessSet =
+        transclusionService.lookupWithAccessSet.mock.calls[0][1];
       expect(Array.from(accessSet)).toEqual([]);
     });
 
@@ -372,7 +391,8 @@ describe('PublicSpaceService', () => {
         makeWorkspace(optInSettings),
       );
 
-      const accessSet = transclusionService.lookupWithAccessSet.mock.calls[0][1];
+      const accessSet =
+        transclusionService.lookupWithAccessSet.mock.calls[0][1];
       expect(Array.from(accessSet)).toEqual(['page1']);
     });
 
@@ -437,7 +457,9 @@ describe('PublicSpaceService', () => {
         expect(spaceRepo.findBySlug).not.toHaveBeenCalled();
         expect(publicSpaceRepo.findBySpaceId).not.toHaveBeenCalled();
         expect(pageRepo.findById).not.toHaveBeenCalled();
-        expect(pageRepo.getSpacePagesExcludingRestricted).not.toHaveBeenCalled();
+        expect(
+          pageRepo.getSpacePagesExcludingRestricted,
+        ).not.toHaveBeenCalled();
       },
     );
 

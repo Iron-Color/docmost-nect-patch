@@ -41,6 +41,7 @@ export class ShareRepo {
     opts?: {
       includeSharedPage?: boolean;
       includeCreator?: boolean;
+      workspaceId?: string;
       withLock?: boolean;
       trx?: KyselyTransaction;
     },
@@ -60,6 +61,10 @@ export class ShareRepo {
     if (opts?.withLock && opts?.trx) {
       query = query.forUpdate();
     }
+
+    if (opts?.workspaceId)
+      query = query.where('workspaceId', '=', opts.workspaceId);
+    query = query.where('deletedAt', 'is', null);
 
     if (isValidUUID(shareId)) {
       query = query.where('id', '=', shareId);
@@ -83,7 +88,8 @@ export class ShareRepo {
     let query = db
       .selectFrom('shares')
       .select(this.baseFields)
-      .where('pageId', '=', pageId);
+      .where('pageId', '=', pageId)
+      .where('deletedAt', 'is', null);
 
     if (opts?.includeCreator) {
       query = query.select((eb) => this.withCreator(eb));
@@ -124,8 +130,8 @@ export class ShareRepo {
       .executeTakeFirst();
   }
 
-  async deleteShare(shareId: string): Promise<void> {
-    let query = this.db.deleteFrom('shares');
+  async deleteShare(shareId: string, trx?: KyselyTransaction): Promise<void> {
+    let query = dbOrTx(this.db, trx).deleteFrom('shares');
 
     if (isValidUUID(shareId)) {
       query = query.where('id', '=', shareId);
@@ -141,9 +147,25 @@ export class ShareRepo {
     trx?: KyselyTransaction,
   ): Promise<void> {
     const db = dbOrTx(this.db, trx);
+    // Protected policies also hide pages from independently published spaces.
+    // Retain them when sharing is disabled, and revoke outstanding grants.
+    await db
+      .updateTable('shareAccessPolicies')
+      .set({ version: sql<string>`gen_uuid_v7()` })
+      .where(
+        'shareId',
+        'in',
+        db.selectFrom('shares').select('id').where('spaceId', '=', spaceId),
+      )
+      .execute();
     await db
       .deleteFrom('shares')
       .where('spaceId', '=', spaceId)
+      .where(
+        'id',
+        'not in',
+        db.selectFrom('shareAccessPolicies').select('shareId'),
+      )
       .execute();
   }
 
@@ -153,8 +175,25 @@ export class ShareRepo {
   ): Promise<void> {
     const db = dbOrTx(this.db, trx);
     await db
+      .updateTable('shareAccessPolicies')
+      .set({ version: sql<string>`gen_uuid_v7()` })
+      .where(
+        'shareId',
+        'in',
+        db
+          .selectFrom('shares')
+          .select('id')
+          .where('workspaceId', '=', workspaceId),
+      )
+      .execute();
+    await db
       .deleteFrom('shares')
       .where('workspaceId', '=', workspaceId)
+      .where(
+        'id',
+        'not in',
+        db.selectFrom('shareAccessPolicies').select('shareId'),
+      )
       .execute();
   }
 
@@ -165,7 +204,20 @@ export class ShareRepo {
       .select((eb) => this.withPage(eb))
       .select((eb) => this.withSpace(eb, userId))
       .select((eb) => this.withCreator(eb))
-      .where('spaceId', 'in', this.spaceMemberRepo.getUserSpaceIdsQuery(userId));
+      .where('deletedAt', 'is', null)
+      .where(({ exists, selectFrom }) =>
+        exists(
+          selectFrom('pages')
+            .select('id')
+            .whereRef('pages.id', '=', 'shares.pageId')
+            .where('pages.deletedAt', 'is', null),
+        ),
+      )
+      .where(
+        'spaceId',
+        'in',
+        this.spaceMemberRepo.getUserSpaceIdsQuery(userId),
+      );
 
     return executeWithCursorPagination(query, {
       perPage: pagination.limit,

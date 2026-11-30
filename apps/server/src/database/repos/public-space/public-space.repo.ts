@@ -38,28 +38,34 @@ export class PublicSpaceRepo {
         ? { settings: sql<Json>`${JSON.stringify(opts.settings)}::text::jsonb` }
         : {};
 
-    return this.db
-      .insertInto('publicSpaces')
-      .values({
-        spaceId: opts.spaceId,
-        workspaceId: opts.workspaceId,
-        enabled: opts.enabled,
-        searchIndexing: opts.searchIndexing ?? false,
-        creatorId: opts.creatorId,
-        ...settingsColumn,
-      })
-      .onConflict((oc) =>
-        oc.column('spaceId').doUpdateSet({
+    return this.db.transaction().execute(async (trx) => {
+      // Serialize publication changes with protected-share removal in this space.
+      await sql`SELECT pg_advisory_xact_lock(hashtext('page-hierarchy'), hashtext(${opts.spaceId}))`.execute(
+        trx,
+      );
+      return trx
+        .insertInto('publicSpaces')
+        .values({
+          spaceId: opts.spaceId,
+          workspaceId: opts.workspaceId,
           enabled: opts.enabled,
-          updatedAt: new Date(),
-          ...(typeof opts.searchIndexing !== 'undefined'
-            ? { searchIndexing: opts.searchIndexing }
-            : {}),
+          searchIndexing: opts.searchIndexing ?? false,
+          creatorId: opts.creatorId,
           ...settingsColumn,
-        }),
-      )
-      .returningAll()
-      .executeTakeFirst();
+        })
+        .onConflict((oc) =>
+          oc.column('spaceId').doUpdateSet({
+            enabled: opts.enabled,
+            updatedAt: new Date(),
+            ...(typeof opts.searchIndexing !== 'undefined'
+              ? { searchIndexing: opts.searchIndexing }
+              : {}),
+            ...settingsColumn,
+          }),
+        )
+        .returningAll()
+        .executeTakeFirst();
+    });
   }
 
   // Published spaces are public by definition, so the list spans the whole

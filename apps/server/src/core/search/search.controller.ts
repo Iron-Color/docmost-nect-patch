@@ -3,11 +3,13 @@ import {
   Body,
   Controller,
   ForbiddenException,
+  Header,
   HttpCode,
   HttpStatus,
   Logger,
   NotFoundException,
   Post,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { SearchService } from './search.service';
@@ -34,6 +36,7 @@ import { PublicSpaceService } from '../public-space/public-space.service';
 import { PageRepo } from '@docmost/db/repos/page/page.repo';
 import { ShareService } from '../share/share.service';
 import { ShareRepo } from '@docmost/db/repos/share/share.repo';
+import { FastifyRequest } from 'fastify';
 
 @UseGuards(JwtAuthGuard)
 @Controller('search')
@@ -99,37 +102,38 @@ export class SearchController {
   @Public()
   @HttpCode(HttpStatus.OK)
   @Post('share-search')
+  @Header('Cache-Control', 'private, no-store')
   async searchShare(
     @Body() searchDto: SearchShareDTO,
     @AuthWorkspace() workspace: Workspace,
+    @Req() req?: FastifyRequest,
   ) {
     delete searchDto.spaceId;
     if (!searchDto.shareId) {
       throw new BadRequestException('shareId is required');
     }
 
-    const share = await this.shareRepo.findById(searchDto.shareId);
-    if (
-      !share ||
-      !(await this.shareService.isSharingAllowed(workspace.id, share.spaceId))
-    ) {
-      throw new NotFoundException('Share not found');
-    }
-
-    if (this.environmentService.getSearchDriver() === 'typesense') {
-      return this.searchTypesense(searchDto, {
-        workspaceId: workspace.id,
-      });
-    }
+    const publicPageIds = await this.shareService.getShareSearchPageIds(
+      searchDto.shareId,
+      workspace.id,
+      req,
+    );
+    delete searchDto.shareId;
+    // Anonymous results must respect the exact live audience set. Use the
+    // PostgreSQL path whose page-id filtering is guaranteed here.
+    delete searchDto.creatorId;
+    delete searchDto.labelIds;
 
     return this.searchService.searchPage(searchDto, {
       workspaceId: workspace.id,
+      publicPageIds,
     });
   }
 
   @Public()
   @HttpCode(HttpStatus.OK)
   @Post('public-space-search')
+  @Header('Cache-Control', 'private, no-store')
   async searchPublicSpace(
     @Body() searchDto: SearchPublicSpaceDTO,
     @AuthWorkspace() workspace: Workspace,
@@ -148,14 +152,12 @@ export class SearchController {
     const pages = await this.pageRepo.getSpacePagesExcludingRestricted(
       space.id,
     );
-    const publicPageIds = pages.map((page) => page.id);
-
-    if (this.environmentService.getSearchDriver() === 'typesense') {
-      return this.searchTypesense(searchDto, {
-        workspaceId: workspace.id,
-        publicPageIds,
-      });
-    }
+    const publicPageIds = [
+      ...(await this.shareService.filterPublicPageIds(
+        pages.map((page) => page.id),
+        workspace.id,
+      )),
+    ];
 
     return this.searchService.searchPage(searchDto, {
       workspaceId: workspace.id,

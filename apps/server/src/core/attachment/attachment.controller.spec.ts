@@ -37,6 +37,102 @@ const PAGE_ID = 'page-id';
 const ATTACHMENT_ID = '0195f9d2-7d3e-7b1a-9c3f-1a2b3c4d5e6f';
 const EXISTING_KEY = `${WORKSPACE.id}/files/${ATTACHMENT_ID}/diagram.pdf`;
 
+describe('public share attachment authorization', () => {
+  function makePublicController() {
+    const attachment = {
+      id: ATTACHMENT_ID,
+      workspaceId: WORKSPACE.id,
+      pageId: PAGE_ID,
+      spaceId: 'space-id',
+      filePath: EXISTING_KEY,
+      fileName: 'diagram.pdf',
+      fileExt: '.pdf',
+      mimeType: 'application/pdf',
+      fileSize: 10,
+    };
+    const storageService = {
+      readStream: jest.fn().mockResolvedValue(Buffer.from('test bytes')),
+    };
+    const shareAccess = { assertPublicAttachmentAccess: jest.fn() };
+    const controller = new AttachmentController(
+      {} as any,
+      storageService as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      { findById: jest.fn().mockResolvedValue(attachment) } as any,
+      {} as any,
+      {
+        verifyJwt: jest
+          .fn()
+          .mockResolvedValue({
+            attachmentId: ATTACHMENT_ID,
+            pageId: PAGE_ID,
+            workspaceId: WORKSPACE.id,
+          }),
+      } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      shareAccess as any,
+    );
+    const reply = {
+      header: jest.fn(),
+      headers: jest.fn(),
+      send: jest.fn(),
+    } as any;
+    const request = { headers: {}, cookies: {} } as any;
+    return { controller, storageService, shareAccess, reply, request };
+  }
+
+  it('checks current protection after a signed attachment URL is issued, before reading bytes', async () => {
+    const { controller, storageService, shareAccess, reply, request } =
+      makePublicController();
+    shareAccess.assertPublicAttachmentAccess.mockRejectedValue(
+      new ForbiddenException('Share access required'),
+    );
+    await expect(
+      controller.getPublicFile(
+        request,
+        reply,
+        WORKSPACE as any,
+        ATTACHMENT_ID,
+        'diagram.pdf',
+        'old-token',
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(shareAccess.assertPublicAttachmentAccess).toHaveBeenCalledWith(
+      PAGE_ID,
+      WORKSPACE.id,
+      request,
+    );
+    expect(storageService.readStream).not.toHaveBeenCalled();
+    expect(reply.send).not.toHaveBeenCalled();
+  });
+
+  it('serves authorized bytes without allowing a public cache to retain them', async () => {
+    const { controller, storageService, shareAccess, reply, request } =
+      makePublicController();
+    shareAccess.assertPublicAttachmentAccess.mockResolvedValue(undefined);
+    await controller.getPublicFile(
+      request,
+      reply,
+      WORKSPACE as any,
+      ATTACHMENT_ID,
+      'diagram.pdf',
+      'signed-token',
+    );
+    expect(storageService.readStream).toHaveBeenCalledWith(EXISTING_KEY);
+    expect(reply.headers).toHaveBeenCalledWith(
+      expect.objectContaining({ 'Cache-Control': 'private, no-store' }),
+    );
+    expect(reply.send).toHaveBeenCalledWith(Buffer.from('test bytes'));
+  });
+});
+
 interface StorageFixture {
   driver: StorageDriver;
   put(key: string, content: Buffer): Promise<void>;
@@ -57,7 +153,7 @@ async function createLocalStorage(): Promise<StorageFixture> {
     read: (key) => driver.read(key),
     leftovers: async () =>
       (await fs.pathExists(filesDir))
-        ? fs.readdir(filesDir, { recursive: true }) as Promise<string[]>
+        ? (fs.readdir(filesDir, { recursive: true }) as Promise<string[]>)
         : [],
     cleanup: () => fs.remove(root),
   };
@@ -232,6 +328,7 @@ describe.each([
       templateRepo as any,
       spaceMemberRepo as any,
       moduleRef as any,
+      {} as any,
     );
     controllerRef = controller;
 
@@ -252,12 +349,7 @@ describe.each([
         return result;
       },
       '/attachments/upload-image': (req, res) =>
-        controller.uploadAvatarOrLogo(
-          req,
-          res,
-          USER as any,
-          WORKSPACE as any,
-        ),
+        controller.uploadAvatarOrLogo(req, res, USER as any, WORKSPACE as any),
     });
   });
 
@@ -281,11 +373,16 @@ describe.each([
         expect.objectContaining({ id, type: 'page-cover', pageId: PAGE_ID }),
         undefined,
       );
-      expect(attachmentQueue.remove).toHaveBeenCalledWith(`cover-cleanup-${id}`);
+      expect(attachmentQueue.remove).toHaveBeenCalledWith(
+        `cover-cleanup-${id}`,
+      );
       expect(attachmentQueue.add).toHaveBeenCalledWith(
         'delete-unused-cover',
         { pageId: PAGE_ID, attachmentId: id },
-        expect.objectContaining({ jobId: `cover-cleanup-${id}`, delay: 3_600_000 }),
+        expect.objectContaining({
+          jobId: `cover-cleanup-${id}`,
+          delay: 3_600_000,
+        }),
       );
     });
 
@@ -416,7 +513,10 @@ describe.each([
       );
       const row = attachmentRepo.insertAttachment.mock.calls[0][0];
       expect(row).toEqual(
-        expect.objectContaining({ templateId: TEMPLATE_ID, spaceId: 'space-1' }),
+        expect.objectContaining({
+          templateId: TEMPLATE_ID,
+          spaceId: 'space-1',
+        }),
       );
       expect(row.pageId).toBeUndefined();
     });
@@ -738,7 +838,9 @@ describe.each([
         method: 'POST',
         url: '/attachments/upload-image',
         headers: MULTIPART_HEADERS,
-        payload: multipartBody(fileName, Buffer.alloc(size), { type: 'avatar' }),
+        payload: multipartBody(fileName, Buffer.alloc(size), {
+          type: 'avatar',
+        }),
       });
 
     it('reports the limit for an image over it', async () => {

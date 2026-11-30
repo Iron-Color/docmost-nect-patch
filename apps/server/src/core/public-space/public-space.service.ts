@@ -43,6 +43,7 @@ export class PublicSpaceService {
   isPublicSpacesAllowed(workspace: Workspace): boolean {
     const settings = workspace.settings as any;
     return (
+      !workspace.deletedAt &&
       this.environmentService.isBetaPublicSpaces() &&
       settings?.publicSpaces?.enabled === true
     );
@@ -90,9 +91,13 @@ export class PublicSpaceService {
     const pageTree = await this.pageRepo.getSpacePagesExcludingRestricted(
       space.id,
     );
+    const allowed = await this.shareService.filterPublicPageIds(
+      pageTree.map((page) => page.id),
+      workspace.id,
+    );
     return {
       space: this.toPublicSpaceFields(space),
-      pageTree,
+      pageTree: pageTree.filter((page) => allowed.has(page.id)),
       appearance: this.toPublicAppearance(publicSpace, workspace),
     };
   }
@@ -134,7 +139,14 @@ export class PublicSpaceService {
           includeCreator: byline.author,
         })
       : await this.pageRepo.findById(pageId);
-    if (!page || page.deletedAt) {
+    if (!page || page.deletedAt || page.workspaceId !== workspace.id) {
+      throw new NotFoundException('Page not found');
+    }
+    if (
+      !(
+        await this.shareService.filterPublicPageIds([page.id], workspace.id)
+      ).has(page.id)
+    ) {
       throw new NotFoundException('Page not found');
     }
 
@@ -217,14 +229,16 @@ export class PublicSpaceService {
       candidatePageIds.map(async (pageId) => {
         const page = await this.pageRepo.findById(pageId);
         if (!page || page.deletedAt || page.spaceId !== space.id) return null;
-        const restricted =
-          await this.pagePermissionRepo.hasRestrictedAncestor(page.id);
+        const restricted = await this.pagePermissionRepo.hasRestrictedAncestor(
+          page.id,
+        );
         if (restricted) return null;
         return page.id;
       }),
     );
-    const accessibleSet = new Set<string>(
+    const accessibleSet = await this.shareService.filterPublicPageIds(
       accessibleResults.filter((id): id is string => id !== null),
+      workspace.id,
     );
 
     const { items } = await this.transclusionService.lookupWithAccessSet(
@@ -275,7 +289,10 @@ export class PublicSpaceService {
       );
     }
 
-    if (appearance && !this.hasFeature(workspace, Feature.PUBLIC_SPACE_APPEARANCE)) {
+    if (
+      appearance &&
+      !this.hasFeature(workspace, Feature.PUBLIC_SPACE_APPEARANCE)
+    ) {
       throw new ForbiddenException(
         'Public docs appearance requires a paid license',
       );

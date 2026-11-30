@@ -32,7 +32,12 @@ function shareRow(id: string, key: string, pageId: string, title: string) {
     updatedAt: new Date('2026-11-01T09:00:00Z'),
     deletedAt: null,
     page: { id: pageId, title, slugId: `${key}slug`, icon: null },
-    space: { id: SPACE_ID, name: 'Handbook', slug: 'handbook', userRole: 'writer' },
+    space: {
+      id: SPACE_ID,
+      name: 'Handbook',
+      slug: 'handbook',
+      userRole: 'writer',
+    },
     creator: { id: CREATOR_ID, name: 'Sam Lee', avatarUrl: null },
   };
 }
@@ -49,7 +54,10 @@ function makeService() {
     }),
   };
   const pagePermissionRepo = {
-    filterAccessiblePageIds: async (opts: { pageIds: string[]; userId: string }) =>
+    filterAccessiblePageIds: async (opts: {
+      pageIds: string[];
+      userId: string;
+    }) =>
       opts.userId === USER_ID
         ? opts.pageIds.filter((id) => id !== RESTRICTED_PAGE_ID)
         : [],
@@ -58,6 +66,7 @@ function makeService() {
     shareRepo as any,
     {} as any,
     pagePermissionRepo as any,
+    {} as any,
     {} as any,
     {} as any,
     {} as any,

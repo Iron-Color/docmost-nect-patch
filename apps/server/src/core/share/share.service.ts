@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -29,6 +30,8 @@ import { sql } from 'kysely';
 import { TransclusionService } from '../page/transclusion/transclusion.service';
 import { TransclusionLookup } from '../page/transclusion/transclusion.types';
 import { PaginationOptions } from '@docmost/db/pagination/pagination-options';
+import { FastifyRequest } from 'fastify';
+import { ShareAccessService } from './share-access.service';
 
 @Injectable()
 export class ShareService {
@@ -41,6 +44,7 @@ export class ShareService {
     @InjectKysely() private readonly db: KyselyDB,
     private readonly tokenService: TokenService,
     private readonly transclusionService: TransclusionService,
+    private readonly shareAccess: ShareAccessService,
   ) {}
 
   async getShares(userId: string, pagination: PaginationOptions) {
@@ -57,18 +61,16 @@ export class ShareService {
     return result;
   }
 
-  async getShareTree(shareId: string, workspaceId: string) {
-    const share = await this.shareRepo.findById(shareId);
-    if (!share || share.workspaceId !== workspaceId) {
-      throw new NotFoundException('Share not found');
-    }
-
-    const isRestricted = await this.pagePermissionRepo.hasRestrictedAncestor(
-      share.pageId,
+  async getShareTree(
+    shareId: string,
+    workspaceId: string,
+    req?: FastifyRequest,
+  ) {
+    const share = await this.shareAccess.assertShareAccess(
+      shareId,
+      workspaceId,
+      req,
     );
-    if (isRestricted) {
-      throw new NotFoundException('Share not found');
-    }
 
     if (share.includeSubPages) {
       const pageTree =
@@ -77,10 +79,42 @@ export class ShareService {
           { includeContent: false },
         );
 
-      return { share, pageTree };
+      const allowed = await this.shareAccess.filterAuthorizedPages(
+        pageTree.map((page) => page.id),
+        workspaceId,
+        req,
+      );
+      return {
+        share,
+        pageTree: pageTree.filter((page) => allowed.has(page.id)),
+      };
     } else {
       return { share, pageTree: [] };
     }
+  }
+
+  async getShareSearchPageIds(
+    shareId: string,
+    workspaceId: string,
+    req?: FastifyRequest,
+  ): Promise<string[]> {
+    const { share, pageTree } = await this.getShareTree(
+      shareId,
+      workspaceId,
+      req,
+    );
+    return share.includeSubPages
+      ? pageTree.map((page) => page.id)
+      : [share.pageId];
+  }
+
+  /** The published-space surface has no audience grants. Protected share
+   * subtrees are omitted even for browsers that unlocked a separate share. */
+  async filterPublicPageIds(
+    pageIds: string[],
+    workspaceId: string,
+  ): Promise<Set<string>> {
+    return this.shareAccess.filterAuthorizedPages(pageIds, workspaceId);
   }
 
   async createShare(opts: {
@@ -92,66 +126,195 @@ export class ShareService {
     const { authUserId, workspaceId, page, createShareDto } = opts;
 
     try {
-      const shares = await this.shareRepo.findByPageId(page.id);
-      if (shares) {
-        return shares;
-      }
-
-      return await this.shareRepo.insertShare({
-        key: nanoIdGen().toLowerCase(),
-        pageId: page.id,
-        includeSubPages: createShareDto.includeSubPages ?? false,
-        searchIndexing: createShareDto.searchIndexing ?? false,
-        creatorId: authUserId,
-        spaceId: page.spaceId,
-        workspaceId,
+      return await this.db.transaction().execute(async (trx) => {
+        // Serialize concurrent share creation for the same page. A protected
+        // share is never committed before its policy has been installed.
+        await this.pageRepo.lockPageHierarchySpaces([page.spaceId], trx);
+        await trx
+          .selectFrom('pages')
+          .select('id')
+          .where('id', '=', page.id)
+          .where('spaceId', '=', page.spaceId)
+          .where('workspaceId', '=', workspaceId)
+          .where('deletedAt', 'is', null)
+          .forUpdate()
+          .executeTakeFirstOrThrow();
+        const existing = await this.shareRepo.findByPageId(page.id, {
+          trx,
+          withLock: true,
+        });
+        if (existing) {
+          if (
+            createShareDto.accessMode &&
+            createShareDto.accessMode !== 'public'
+          ) {
+            throw new BadRequestException(
+              'A share already exists; update the existing share instead',
+            );
+          }
+          return {
+            ...existing,
+            ...this.shareAccess.metadata(
+              await this.shareAccess.getPolicy(existing.id, trx),
+              true,
+            ),
+          };
+        }
+        let share = await this.shareRepo.insertShare(
+          {
+            key: nanoIdGen().toLowerCase(),
+            pageId: page.id,
+            includeSubPages: createShareDto.includeSubPages ?? false,
+            searchIndexing: createShareDto.searchIndexing ?? false,
+            creatorId: authUserId,
+            spaceId: page.spaceId,
+            workspaceId,
+          },
+          trx,
+        );
+        const policy = await this.shareAccess.writePolicy(
+          share,
+          createShareDto,
+          trx,
+        );
+        if (policy)
+          share = await this.shareRepo.updateShare(
+            { searchIndexing: false },
+            share.id,
+            trx,
+          );
+        return { ...share, ...this.shareAccess.metadata(policy, true) };
       });
     } catch (err) {
-      this.logger.error(err);
+      if (err instanceof HttpException) throw err;
+      this.logger.error('Failed to create share');
       throw new BadRequestException('Failed to share page');
     }
   }
 
-  async updateShare(shareId: string, updateShareDto: UpdateShareDto) {
+  async updateShare(
+    shareId: string,
+    updateShareDto: UpdateShareDto,
+    workspaceId: string,
+    spaceId: string,
+  ) {
     try {
-      return this.shareRepo.updateShare(
-        {
-          includeSubPages: updateShareDto.includeSubPages,
-          searchIndexing: updateShareDto.searchIndexing,
-        },
-        shareId,
-      );
+      return await this.db.transaction().execute(async (trx) => {
+        await this.pageRepo.lockPageHierarchySpaces([spaceId], trx);
+        const share = await this.shareRepo.findById(shareId, {
+          trx,
+          withLock: true,
+          workspaceId,
+        });
+        if (!share || share.spaceId !== spaceId)
+          throw new NotFoundException('Share not found');
+        if (
+          share.includeSubPages &&
+          updateShareDto.includeSubPages === false &&
+          updateShareDto.accessMode !== 'public'
+        ) {
+          await this.shareAccess.assertCanRemoveProtectedShare(share, trx);
+        }
+        const policy = await this.shareAccess.writePolicy(
+          share,
+          updateShareDto,
+          trx,
+        );
+        const updated = await this.shareRepo.updateShare(
+          {
+            includeSubPages: updateShareDto.includeSubPages,
+            searchIndexing: policy ? false : updateShareDto.searchIndexing,
+          },
+          share.id,
+          trx,
+        );
+        return { ...updated, ...this.shareAccess.metadata(policy, true) };
+      });
     } catch (err) {
-      this.logger.error(err);
+      if (err instanceof HttpException) throw err;
+      this.logger.error('Failed to update share');
       throw new BadRequestException('Failed to update share');
     }
+  }
+
+  async deleteShare(share: Awaited<ReturnType<ShareRepo['findById']>>) {
+    await this.db.transaction().execute(async (trx) => {
+      await this.pageRepo.lockPageHierarchySpaces([share.spaceId], trx);
+      const current = await this.shareRepo.findById(share.id, {
+        trx,
+        withLock: true,
+        workspaceId: share.workspaceId,
+      });
+      if (!current || current.spaceId !== share.spaceId)
+        throw new NotFoundException('Share not found');
+      await this.shareAccess.assertCanRemoveProtectedShare(current, trx);
+      await this.shareRepo.deleteShare(current.id, trx);
+    });
+  }
+
+  async assertMovePreservesShareAudience(
+    pageId: string,
+    workspaceId: string,
+    destinationParentId: string | null,
+    trx: import('@docmost/db/types/kysely.types').KyselyTransaction,
+  ) {
+    await this.shareAccess.assertMovePreservesAudience(
+      pageId,
+      workspaceId,
+      destinationParentId,
+      trx,
+    );
   }
 
   async getSharedPage(
     dto: ShareInfoDto,
     workspaceId: string,
-    opts?: { includeContent?: boolean },
+    opts?: { includeContent?: boolean; req?: FastifyRequest },
   ) {
-    //TODO: we should resolve the page from the share id
-    if (!dto.pageId) throw new NotFoundException('Shared page not found');
-
-    const share = await this.getShareForPage(dto.pageId, workspaceId);
-
-    if (!share) {
-      throw new NotFoundException('Shared page not found');
-    }
-
     const includeContent = opts?.includeContent !== false;
-    const page = includeContent
-      ? await this.pageRepo.findById(dto.pageId, {
-          includeContent: true,
-          includeCreator: true,
-        })
-      : await this.pageRepo.findById(dto.pageId);
+    const selected = dto.shareId
+      ? await this.shareAccess.assertShareAccess(
+          dto.shareId,
+          workspaceId,
+          opts?.req,
+        )
+      : undefined;
+    const pageId = dto.pageId ?? selected?.pageId;
+    if (!pageId) throw new NotFoundException('Shared page not found');
+    let page = await this.pageRepo.findById(pageId);
 
-    if (!page || page.deletedAt) {
+    if (!page || page.deletedAt || page.workspaceId !== workspaceId) {
       throw new NotFoundException('Shared page not found');
     }
+
+    // An explicit share is the selected traversal root. An id-less legacy
+    // request may resolve public shares only (no cookies considered).
+    let share:
+      | Awaited<ReturnType<ShareService['getShareForPage']>>
+      | Awaited<ReturnType<ShareRepo['findById']>>;
+    if (selected) {
+      if (
+        selected.spaceId !== page.spaceId ||
+        (selected.pageId !== page.id &&
+          (!selected.includeSubPages ||
+            !(await this.getShareAncestorPage(selected.pageId, page.id))))
+      ) {
+        throw new NotFoundException('Shared page not found');
+      }
+      share = await this.shareRepo.findById(selected.id, {
+        includeSharedPage: true,
+        workspaceId,
+      });
+    } else {
+      share = await this.getShareForPage(page.id, workspaceId);
+    }
+    if (!share || !(await this.isSharingAllowed(workspaceId, share.spaceId)))
+      throw new NotFoundException('Shared page not found');
+    await this.shareAccess.assertPageAccess(
+      page.id,
+      workspaceId,
+      dto.shareId ? opts?.req : undefined,
+    );
 
     // Block access to restricted pages
     const isRestricted = await this.pagePermissionRepo.hasRestrictedAncestor(
@@ -162,6 +325,20 @@ export class ShareService {
     }
 
     if (includeContent) {
+      const fullPage = await this.pageRepo.findById(page.id, {
+        includeContent: true,
+        includeCreator: true,
+      });
+      if (
+        !fullPage ||
+        fullPage.deletedAt ||
+        fullPage.workspaceId !== workspaceId ||
+        fullPage.spaceId !== page.spaceId ||
+        fullPage.parentPageId !== page.parentPageId
+      ) {
+        throw new NotFoundException('Shared page not found');
+      }
+      page = fullPage;
       page.content = await this.updatePublicAttachments(page);
       page.coverPhoto = await this.updatePublicCoverPhoto(page);
     }
@@ -175,7 +352,13 @@ export class ShareService {
       .withRecursive('page_hierarchy', (cte) =>
         cte
           .selectFrom('pages')
-          .leftJoin('shares', 'shares.pageId', 'pages.id')
+          .leftJoin('shares', (join) =>
+            join
+              .onRef('shares.pageId', '=', 'pages.id')
+              .onRef('shares.spaceId', '=', 'pages.spaceId')
+              .onRef('shares.workspaceId', '=', 'pages.workspaceId')
+              .on('shares.deletedAt', 'is', null),
+          )
           .select([
             'pages.id',
             'pages.slugId',
@@ -195,12 +378,19 @@ export class ShareService {
           ])
           .where(isValidUUID(pageId) ? 'pages.id' : 'pages.slugId', '=', pageId)
           .where('pages.deletedAt', 'is', null)
+          .where('pages.workspaceId', '=', workspaceId)
           .unionAll(
             (union) =>
               union
                 .selectFrom('pages as p')
                 .innerJoin('page_hierarchy as ph', 'ph.parentPageId', 'p.id')
-                .leftJoin('shares as s', 's.pageId', 'p.id')
+                .leftJoin('shares as s', (join) =>
+                  join
+                    .onRef('s.pageId', '=', 'p.id')
+                    .onRef('s.spaceId', '=', 'p.spaceId')
+                    .onRef('s.workspaceId', '=', 'p.workspaceId')
+                    .on('s.deletedAt', 'is', null),
+                )
                 .select([
                   'p.id',
                   'p.slugId',
@@ -219,6 +409,7 @@ export class ShareService {
                   's.createdAt',
                 ])
                 .where('p.deletedAt', 'is', null)
+                .where('p.workspaceId', '=', workspaceId)
                 .whereRef('p.spaceId', '=', 'ph.pageSpaceId')
                 .where(sql`ph.share_id`, 'is', null) // stop if share found
                 .where(sql`ph.level`, '<', sql`25`), // prevent loop
@@ -284,7 +475,8 @@ export class ShareService {
                   .as('found'),
             ])
             .where(isValidUUID(childPageId) ? 'id' : 'slugId', '=', childPageId)
-            .unionAll((exp) =>
+            .where('deletedAt', 'is', null)
+            .union((exp) =>
               exp
                 .selectFrom('pages as p')
                 .select([
@@ -303,6 +495,8 @@ export class ShareService {
                       .as('found'),
                 ])
                 .innerJoin('page_ancestors as pa', 'pa.parentPageId', 'p.id')
+                .whereRef('p.spaceId', '=', 'pa.spaceId')
+                .where('p.deletedAt', 'is', null)
                 // Continue recursing only when the target ancestor hasn't been found on that branch.
                 .where('pa.found', '=', false),
             ),
@@ -333,11 +527,13 @@ export class ShareService {
     shareId: string,
     references: Array<{ sourcePageId: string; transclusionId: string }>,
     workspaceId: string,
+    req?: FastifyRequest,
   ): Promise<{ items: TransclusionLookup[] }> {
-    const share = await this.shareRepo.findById(shareId);
-    if (!share || share.workspaceId !== workspaceId) {
-      throw new NotFoundException('Share not found');
-    }
+    const share = await this.shareAccess.assertShareAccess(
+      shareId,
+      workspaceId,
+      req,
+    );
     const sharingAllowed = await this.isSharingAllowed(
       workspaceId,
       share.spaceId,
@@ -385,8 +581,10 @@ export class ShareService {
         return pageId;
       }),
     );
-    const accessibleSet = new Set<string>(
+    const accessibleSet = await this.shareAccess.filterAuthorizedPages(
       accessibleResults.filter((id): id is string => id !== null),
+      workspaceId,
+      req,
     );
 
     const { items } = await this.transclusionService.lookupWithAccessSet(
@@ -412,7 +610,9 @@ export class ShareService {
         'spaces.settings as spaceSettings',
       ])
       .where('workspaces.id', '=', workspaceId)
+      .where('workspaces.deletedAt', 'is', null)
       .where('spaces.id', '=', spaceId)
+      .where('spaces.deletedAt', 'is', null)
       .executeTakeFirst();
 
     if (!result) return false;

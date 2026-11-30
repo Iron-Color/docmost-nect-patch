@@ -80,6 +80,7 @@ import {
   IAuditService,
 } from '../../integrations/audit/audit.service';
 import { ApiKeyScope } from '../../common/decorators/api-key-scope.decorator';
+import { ShareAccessService } from '../share/share-access.service';
 
 @Controller()
 export class AttachmentController {
@@ -100,6 +101,7 @@ export class AttachmentController {
     private readonly templateRepo: TemplateRepo,
     private readonly spaceMemberRepo: SpaceMemberRepo,
     private readonly moduleRef: ModuleRef,
+    private readonly shareAccess: ShareAccessService,
   ) {}
 
   @UseGuards(JwtAuthGuard)
@@ -285,6 +287,8 @@ export class AttachmentController {
     @Param('fileName') fileName?: string,
     @Query('jwt') jwtToken?: string,
   ) {
+    res.header('Cache-Control', 'private, no-store');
+    res.header('Referrer-Policy', 'no-referrer');
     let jwtPayload: JwtAttachmentPayload = null;
     try {
       jwtPayload = await this.tokenService.verifyJwt(
@@ -316,8 +320,15 @@ export class AttachmentController {
       throw new NotFoundException('File not found');
     }
 
+    // Tokens already issued through a formerly public share are never a
+    // substitute for a current share grant or live member authorization.
+    await this.shareAccess.assertPublicAttachmentAccess(
+      attachment.pageId,
+      workspace.id,
+      req,
+    );
     try {
-      return await this.sendFileResponse(req, res, attachment, 'public');
+      return await this.sendFileResponse(req, res, attachment, 'no-store');
     } catch (err) {
       this.logger.error(err);
       throw new NotFoundException('File not found');
@@ -688,7 +699,7 @@ export class AttachmentController {
     req: FastifyRequest,
     res: FastifyReply,
     attachment: Attachment,
-    cacheScope: 'private' | 'public',
+    cacheScope: 'private' | 'public' | 'no-store',
   ) {
     const fileSize = Number(attachment.fileSize);
     const rangeHeader = req.headers.range;
@@ -730,7 +741,10 @@ export class AttachmentController {
           'Content-Type': attachment.mimeType,
           'Content-Range': `bytes ${start}-${end}/${fileSize}`,
           'Content-Length': end - start + 1,
-          'Cache-Control': `${cacheScope}, max-age=3600`,
+          'Cache-Control':
+            cacheScope === 'no-store'
+              ? 'private, no-store'
+              : `${cacheScope}, max-age=3600`,
         });
 
         return res.send(fileStream);
@@ -743,7 +757,10 @@ export class AttachmentController {
 
     res.headers({
       'Content-Type': attachment.mimeType,
-      'Cache-Control': `${cacheScope}, max-age=3600`,
+      'Cache-Control':
+        cacheScope === 'no-store'
+          ? 'private, no-store'
+          : `${cacheScope}, max-age=3600`,
     });
 
     const isSvg = attachment.fileExt === '.svg';

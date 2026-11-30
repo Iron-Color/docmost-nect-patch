@@ -1,4 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+} from '@nestjs/common';
 import { InjectKysely } from 'nestjs-kysely';
 import { KyselyDB, KyselyTransaction } from '../../types/kysely.types';
 import { dbOrTx, executeTx } from '../../utils';
@@ -230,29 +234,53 @@ export class PageRepo {
   ): Promise<void> {
     const currentDate = new Date();
 
-    const descendants = await this.db
-      .withRecursive('page_descendants', (db) =>
-        db
-          .selectFrom('pages')
-          .select(['id'])
-          .where('id', '=', pageId)
-          .where('deletedAt', 'is', null)
-          .unionAll((exp) =>
-            exp
-              .selectFrom('pages as p')
-              .select(['p.id'])
-              .innerJoin('page_descendants as pd', 'pd.id', 'p.parentPageId')
-              .where('p.deletedAt', 'is', null),
-          ),
-      )
-      .selectFrom('page_descendants')
-      .selectAll()
-      .execute();
+    const root = await this.db
+      .selectFrom('pages')
+      .select('spaceId')
+      .where('id', '=', pageId)
+      .where('workspaceId', '=', workspaceId)
+      .where('deletedAt', 'is', null)
+      .executeTakeFirst();
+    if (!root) return;
 
-    const pageIds = descendants.map((d) => d.id);
+    const pageIds = await executeTx(this.db, async (trx) => {
+      await this.lockPageHierarchySpaces([root.spaceId], trx);
+      const current = await trx
+        .selectFrom('pages')
+        .select('spaceId')
+        .where('id', '=', pageId)
+        .where('workspaceId', '=', workspaceId)
+        .where('deletedAt', 'is', null)
+        .executeTakeFirst();
+      if (!current) return [];
+      if (current.spaceId !== root.spaceId)
+        throw new ConflictException(
+          'Page location changed; retry the deletion',
+        );
 
-    if (pageIds.length > 0) {
-      await executeTx(this.db, async (trx) => {
+      const descendants = await trx
+        .withRecursive('page_descendants', (db) =>
+          db
+            .selectFrom('pages')
+            .select(['id'])
+            .where('id', '=', pageId)
+            .where('spaceId', '=', root.spaceId)
+            .where('deletedAt', 'is', null)
+            .union((exp) =>
+              exp
+                .selectFrom('pages as p')
+                .select(['p.id'])
+                .innerJoin('page_descendants as pd', 'pd.id', 'p.parentPageId')
+                .where('p.spaceId', '=', root.spaceId)
+                .where('p.deletedAt', 'is', null),
+            ),
+        )
+        .selectFrom('page_descendants')
+        .selectAll()
+        .execute();
+
+      const pageIds = descendants.map((d) => d.id);
+      if (pageIds.length > 0) {
         await trx
           .updateTable('pages')
           .set({
@@ -263,7 +291,29 @@ export class PageRepo {
           .where('deletedAt', 'is', null)
           .execute();
 
-        await trx.deleteFrom('shares').where('pageId', 'in', pageIds).execute();
+        // A restored page must not lose its audience policy and unexpectedly
+        // become visible through a published space or another share.
+        await trx
+          .updateTable('shareAccessPolicies')
+          .set({ version: sql<string>`gen_uuid_v7()` })
+          .where(
+            'shareId',
+            'in',
+            trx
+              .selectFrom('shares')
+              .select('id')
+              .where('pageId', 'in', pageIds),
+          )
+          .execute();
+        await trx
+          .deleteFrom('shares')
+          .where('pageId', 'in', pageIds)
+          .where(
+            'id',
+            'not in',
+            trx.selectFrom('shareAccessPolicies').select('shareId'),
+          )
+          .execute();
         await trx
           .deleteFrom('baseViewShares')
           .where('pageId', 'in', pageIds)
@@ -274,8 +324,11 @@ export class PageRepo {
           .set({ homePageId: null })
           .where('homePageId', 'in', pageIds)
           .execute();
-      });
+      }
+      return pageIds;
+    });
 
+    if (pageIds.length > 0) {
       this.eventEmitter.emit(EventName.PAGE_SOFT_DELETED, {
         pageIds: pageIds,
         workspaceId,
@@ -289,67 +342,113 @@ export class PageRepo {
       .selectFrom('pages')
       .select(['id', 'parentPageId', 'spaceId'])
       .where('id', '=', pageId)
+      .where('workspaceId', '=', workspaceId)
       .executeTakeFirst();
 
     if (!pageToRestore) {
       return;
     }
 
-    // Check if the parent is also deleted
-    let shouldDetachFromParent = false;
-    if (pageToRestore.parentPageId) {
-      const parent = await this.db
+    const pageIds = await executeTx(this.db, async (trx) => {
+      await this.lockPageHierarchySpaces([pageToRestore.spaceId], trx);
+      const current = await trx
         .selectFrom('pages')
-        .select(['id', 'deletedAt', 'spaceId'])
-        .where('id', '=', pageToRestore.parentPageId)
+        .select(['id', 'parentPageId', 'spaceId'])
+        .where('id', '=', pageId)
+        .where('workspaceId', '=', workspaceId)
         .executeTakeFirst();
+      if (!current || current.spaceId !== pageToRestore.spaceId)
+        throw new ConflictException('Page location changed; retry restoration');
 
-      // If parent is deleted or in another space, we should detach this page from it
-      shouldDetachFromParent =
-        !parent ||
-        parent.deletedAt !== null ||
-        parent.spaceId !== pageToRestore.spaceId;
-    }
-
-    // Find all descendants to restore
-    const pages = await this.db
-      .withRecursive('page_descendants', (db) =>
-        db
+      // Check if the parent is also deleted
+      let shouldDetachFromParent = false;
+      if (current.parentPageId) {
+        const parent = await trx
           .selectFrom('pages')
-          .select(['id', 'spaceId'])
-          .where('id', '=', pageId)
-          .unionAll((exp) =>
-            exp
-              .selectFrom('pages as p')
-              .select(['p.id', 'p.spaceId'])
-              .innerJoin('page_descendants as pd', 'pd.id', 'p.parentPageId')
-              .whereRef('p.spaceId', '=', 'pd.spaceId'),
-          ),
-      )
-      .selectFrom('page_descendants')
-      .selectAll()
-      .execute();
+          .select(['id', 'deletedAt', 'spaceId'])
+          .where('id', '=', current.parentPageId)
+          .executeTakeFirst();
 
-    const pageIds = pages.map((p) => p.id);
+        // If parent is deleted or in another space, we should detach this page from it
+        shouldDetachFromParent =
+          !parent ||
+          parent.deletedAt !== null ||
+          parent.spaceId !== current.spaceId;
+      }
 
-    // Restore all pages, but only detach the root page if its parent is deleted
-    await this.db
-      .updateTable('pages')
-      .set({ deletedById: null, deletedAt: null })
-      .where('id', 'in', pageIds)
-      .execute();
+      if (shouldDetachFromParent && current.parentPageId) {
+        // Do not discard an inherited audience restriction by restoring only a
+        // child of a still-trashed protected page. Deleted ancestors matter here.
+        const protectedParent = await trx
+          .withRecursive('restore_ancestors', (cte) =>
+            cte
+              .selectFrom('pages')
+              .select(['id', 'parentPageId'])
+              .where('id', '=', current.parentPageId)
+              .where('workspaceId', '=', workspaceId)
+              .where('spaceId', '=', current.spaceId)
+              .union((union) =>
+                union
+                  .selectFrom('pages as p')
+                  .innerJoin('restore_ancestors as a', 'a.parentPageId', 'p.id')
+                  .select(['p.id', 'p.parentPageId'])
+                  .where('p.workspaceId', '=', workspaceId)
+                  .where('p.spaceId', '=', current.spaceId),
+              ),
+          )
+          .selectFrom('restore_ancestors as a')
+          .innerJoin('shares as s', 's.pageId', 'a.id')
+          .innerJoin('shareAccessPolicies as policy', 'policy.shareId', 's.id')
+          .select('s.id')
+          .where('s.includeSubPages', '=', true)
+          .where('s.deletedAt', 'is', null)
+          .limit(1)
+          .executeTakeFirst();
+        if (protectedParent)
+          throw new BadRequestException(
+            'Restore the protected parent before restoring this page',
+          );
+      }
 
-    // If we need to detach the restored page from its deleted parent
-    if (shouldDetachFromParent) {
-      await executeTx(this.db, async (trx) => {
+      // Find all descendants to restore
+      const pages = await trx
+        .withRecursive('page_descendants', (db) =>
+          db
+            .selectFrom('pages')
+            .select(['id', 'spaceId'])
+            .where('id', '=', pageId)
+            .union((exp) =>
+              exp
+                .selectFrom('pages as p')
+                .select(['p.id', 'p.spaceId'])
+                .innerJoin('page_descendants as pd', 'pd.id', 'p.parentPageId')
+                .whereRef('p.spaceId', '=', 'pd.spaceId'),
+            ),
+        )
+        .selectFrom('page_descendants')
+        .selectAll()
+        .execute();
+
+      const pageIds = pages.map((p) => p.id);
+
+      // Restore and detach atomically to avoid exposing a transient hierarchy.
+      await trx
+        .updateTable('pages')
+        .set({ deletedById: null, deletedAt: null })
+        .where('id', 'in', pageIds)
+        .execute();
+
+      // If we need to detach the restored page from its deleted parent
+      if (shouldDetachFromParent) {
         await this.pagePermissionRepo.copyInheritedRestriction([pageId], trx);
         await trx
           .updateTable('pages')
           .set({ parentPageId: null })
           .where('id', '=', pageId)
           .execute();
-      });
-    }
+      }
+      return pageIds;
+    });
     this.eventEmitter.emit(EventName.PAGE_RESTORED, {
       pageIds: pageIds,
       workspaceId: workspaceId,
@@ -408,7 +507,12 @@ export class PageRepo {
     });
   }
 
-  async getCreatedByPages(creatorId: string, requestingUserId: string, pagination: PaginationOptions, spaceId?: string) {
+  async getCreatedByPages(
+    creatorId: string,
+    requestingUserId: string,
+    pagination: PaginationOptions,
+    spaceId?: string,
+  ) {
     let query = this.db
       .selectFrom('pages')
       .select(this.baseFields)
@@ -853,6 +957,21 @@ export class PageRepo {
             selectFrom('pageAccess')
               .select('pageAccess.id')
               .whereRef('pageAccess.pageId', '=', 'pages.id'),
+          ),
+        ),
+      )
+      .where(({ not, exists, selectFrom }) =>
+        not(
+          exists(
+            selectFrom('shares')
+              .innerJoin(
+                'shareAccessPolicies',
+                'shareAccessPolicies.shareId',
+                'shares.id',
+              )
+              .select('shares.id')
+              .whereRef('shares.pageId', '=', 'pages.id')
+              .where('shares.deletedAt', 'is', null),
           ),
         ),
       )

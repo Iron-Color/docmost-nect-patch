@@ -55,6 +55,8 @@ export class ShareSeoController {
 
     if (fs.existsSync(clientDistPath)) {
       const indexFilePath = join(clientDistPath, 'index.html');
+      res.header('Cache-Control', 'private, no-store');
+      res.header('Referrer-Policy', 'no-referrer');
 
       if (!workspace) {
         return this.sendIndex(indexFilePath, res);
@@ -66,7 +68,7 @@ export class ShareSeoController {
       let searchIndexing = false;
       try {
         const shared = await this.shareService.getSharedPage(
-          { pageId },
+          { pageId, shareId },
           workspace.id,
           { includeContent: false },
         );
@@ -102,7 +104,10 @@ export class ShareSeoController {
       const html = fs.readFileSync(indexFilePath, 'utf8');
       const transformedHtml = html
         .replace(/<html lang="[^"]*"/i, () => `<html lang="${lang}"`)
-        .replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${metaTitle}</title>`)
+        .replace(
+          /<title>[\s\S]*?<\/title>/i,
+          () => `<title>${metaTitle}</title>`,
+        )
         .replace(metaTagVar, () => metaTags);
 
       res.type('text/html').send(transformedHtml);
@@ -110,6 +115,8 @@ export class ShareSeoController {
   }
 
   sendIndex(indexFilePath: string, res: FastifyReply) {
+    res.header('Cache-Control', 'private, no-store');
+    res.header('X-Robots-Tag', 'noindex, nofollow');
     const stream = fs.createReadStream(indexFilePath);
     res.type('text/html').send(stream);
   }

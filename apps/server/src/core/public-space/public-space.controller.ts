@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   ForbiddenException,
+  Header,
   HttpCode,
   HttpStatus,
   Inject,
@@ -82,6 +83,7 @@ export class PublicSpaceController {
   @Public()
   @HttpCode(HttpStatus.OK)
   @Post('/info')
+  @Header('Cache-Control', 'private, no-store')
   async getInfo(
     @Body() dto: PublicSpaceSlugDto,
     @AuthWorkspace() workspace: Workspace,
@@ -99,6 +101,7 @@ export class PublicSpaceController {
   @Public()
   @HttpCode(HttpStatus.OK)
   @Post('/directory')
+  @Header('Cache-Control', 'private, no-store')
   async getDirectory(@AuthWorkspace() workspace: Workspace) {
     const directory =
       await this.publicSpaceService.getPublicSpaceDirectory(workspace);
@@ -111,6 +114,7 @@ export class PublicSpaceController {
   @Public()
   @HttpCode(HttpStatus.OK)
   @Post('/tree')
+  @Header('Cache-Control', 'private, no-store')
   async getTree(
     @Body() dto: PublicSpaceSlugDto,
     @AuthWorkspace() workspace: Workspace,
@@ -128,6 +132,7 @@ export class PublicSpaceController {
   @Public()
   @HttpCode(HttpStatus.OK)
   @Post('/page-info')
+  @Header('Cache-Control', 'private, no-store')
   async getPageInfo(
     @Body() dto: PublicSpacePageDto,
     @AuthWorkspace() workspace: Workspace,
@@ -147,6 +152,7 @@ export class PublicSpaceController {
   @Public()
   @HttpCode(HttpStatus.OK)
   @Post('/transclusion/lookup')
+  @Header('Cache-Control', 'private, no-store')
   async transclusionLookup(
     @Body() dto: PublicSpaceTransclusionLookupDto,
     @AuthWorkspace() workspace: Workspace,

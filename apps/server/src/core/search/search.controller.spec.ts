@@ -1,22 +1,5 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { SearchController } from './search.controller';
-
-describe('SearchController', () => {
-  let controller: SearchController;
-
-  beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
-      controllers: [SearchController],
-    }).compile();
-
-    controller = module.get<SearchController>(SearchController);
-  });
-
-  it('should be defined', () => {
-    expect(controller).toBeDefined();
-  });
-});
 
 describe('SearchController public-space-search gate', () => {
   function makeController(overrides: any = {}) {
@@ -41,7 +24,7 @@ describe('SearchController public-space-search gate', () => {
       environmentService as any,
       publicSpaceService as any,
       pageRepo as any,
-      {} as any,
+      { filterPublicPageIds: async (ids: string[]) => new Set(ids) } as any,
       {} as any,
       {} as any,
     );
@@ -86,7 +69,9 @@ describe('SearchController public-space-search gate', () => {
       'handbook',
       workspace,
     );
-    expect(pageRepo.getSpacePagesExcludingRestricted).toHaveBeenCalledWith('s1');
+    expect(pageRepo.getSpacePagesExcludingRestricted).toHaveBeenCalledWith(
+      's1',
+    );
     expect(searchService.searchPage).toHaveBeenCalledWith(
       { query: 'roadmap', spaceSlug: 'handbook' },
       { workspaceId: 'ws1', publicPageIds: ['p1', 'p2'] },
@@ -131,9 +116,21 @@ describe('SearchController share-search gate', () => {
       getSearchDriver: jest.fn().mockReturnValue(driver),
     };
     const shareService = {
-      isSharingAllowed: jest.fn(
-        async (workspaceId: string, spaceId: string) =>
-          workspaceId === 'ws1' && spaceId === OPEN_SPACE_ID,
+      getShareSearchPageIds: jest.fn(
+        async (shareId: string, workspaceId: string) => {
+          const share = shares.find(
+            (row) => row.id === shareId || row.key === shareId,
+          );
+          if (shareId === 'protected-key')
+            throw new ForbiddenException('Share access required');
+          if (
+            !share ||
+            workspaceId !== 'ws1' ||
+            share.spaceId !== OPEN_SPACE_ID
+          )
+            throw new NotFoundException('Share not found');
+          return [share.pageId];
+        },
       ),
     };
     const shareRepo = {
@@ -197,8 +194,21 @@ describe('SearchController share-search gate', () => {
     );
 
     expect(searchService.searchPage).toHaveBeenCalledWith(
-      { query: 'orbital', shareId: 'openkey' },
-      { workspaceId: 'ws1' },
+      { query: 'orbital' },
+      { workspaceId: 'ws1', publicPageIds: [shares[0].pageId] },
     );
+  });
+
+  it('never searches a protected share until the audience check succeeds', async () => {
+    const { controller, searchService, searchTypesense } =
+      makeController('typesense');
+    await expect(
+      controller.searchShare(
+        { query: 'private', shareId: 'protected-key' } as any,
+        workspace,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(searchService.searchPage).not.toHaveBeenCalled();
+    expect(searchTypesense).not.toHaveBeenCalled();
   });
 });

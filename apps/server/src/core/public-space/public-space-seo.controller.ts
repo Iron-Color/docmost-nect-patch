@@ -30,6 +30,7 @@ export class PublicSpaceSeoController {
     @Res({ passthrough: false }) res: FastifyReply,
     @Req() req: FastifyRequest,
   ) {
+    res.header('Cache-Control', 'private, no-store');
     const workspace = await this.resolveWorkspace(req);
 
     const clientDistPath = join(
@@ -80,6 +81,7 @@ export class PublicSpaceSeoController {
     @Param('spaceSlug') spaceSlug: string,
     @Param('pageSlug') pageSlug: string,
   ) {
+    res.header('Cache-Control', 'private, no-store');
     const workspace = await this.resolveWorkspace(req);
 
     const clientDistPath = join(
@@ -164,6 +166,8 @@ export class PublicSpaceSeoController {
   }
 
   sendIndex(indexFilePath: string, res: FastifyReply) {
+    res.header('Cache-Control', 'private, no-store');
+    res.header('X-Robots-Tag', 'noindex, nofollow');
     const stream = fs.createReadStream(indexFilePath);
     res.type('text/html').send(stream);
   }
