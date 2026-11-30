@@ -44,7 +44,11 @@ jobs:
         env:
           TEST_DATABASE_URL: postgresql://postgres:migration-test-only@127.0.0.1:5432/docmost_migration_tests
         run: node apps/server/test/migration-upgrade.cjs
+      - name: Verify restricted share access against PostgreSQL
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:migration-test-only@127.0.0.1:5432/docmost_migration_tests
+        run: node apps/server/test/share-access-integration.cjs
       - run: pnpm --filter client run build
       - run: pnpm --filter client run test
       - name: Check fork features and page serialization
-        run: pnpm --filter server run test --runInBand --testPathPatterns='user-owned-spaces|discord-registration|environment.validation|collaboration/openapi'
+        run: pnpm --filter server run test --runInBand --testPathPatterns='user-owned-spaces|discord-registration|discord-share-auth|discord-browser-binding|share-access|environment.validation|collaboration/openapi'
