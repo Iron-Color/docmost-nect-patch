@@ -343,6 +343,26 @@ async function run(db) {
     status: 403,
   });
   await canAccessFile(grandchild, passwordGrant.request);
+  // An old protected-file URL must not remain usable by a previously
+  // authorized browser after link sharing is disabled, even if the space is
+  // still independently published.
+  await db
+    .updateTable('workspaces')
+    .set({
+      settings: sql`${JSON.stringify({ publicSpaces: { enabled: true }, sharing: { disabled: true } })}::text::jsonb`,
+    })
+    .where('id', '=', workspace.id)
+    .execute();
+  await assert.rejects(() => canAccessFile(grandchild, passwordGrant.request), {
+    status: 403,
+  });
+  await db
+    .updateTable('workspaces')
+    .set({
+      settings: sql`${JSON.stringify({ publicSpaces: { enabled: true } })}::text::jsonb`,
+    })
+    .where('id', '=', workspace.id)
+    .execute();
   await db.deleteFrom('publicSpaces').where('spaceId', '=', space.id).execute();
   await writePolicy(rootShare, {
     accessMode: 'password',

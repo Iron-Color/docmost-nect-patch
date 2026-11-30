@@ -567,6 +567,10 @@ export class ShareAccessService {
       (await this.isSharingAllowed(workspaceId, page.spaceId))
     )
       return;
+    // A published space never grants access to protected pages. In particular,
+    // disabling share links must revoke file access through an old signed URL
+    // even for members who would have qualified for that share's audience.
+    await this.assertPageAccess(page.id, workspaceId);
     const [workspace, publicSpace, space] = await Promise.all([
       this.workspaceRepo.findById(workspaceId),
       this.publicSpaceRepo.findBySpaceId(page.spaceId),
