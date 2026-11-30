@@ -3,8 +3,18 @@ import { useEffect } from "react";
 import { buildSharedPageUrl } from "@/features/page/page.utils.ts";
 import { Error404 } from "@/components/ui/error-404.tsx";
 import { useGetShareByIdQuery } from "@/features/share/queries/share-query.ts";
+import ShareAccessGate from "@/features/share/components/share-access-gate";
 
 export default function ShareRedirect() {
+  const { shareId } = useParams();
+  return (
+    <ShareAccessGate shareId={shareId}>
+      <ShareRedirectContent />
+    </ShareAccessGate>
+  );
+}
+
+function ShareRedirectContent() {
   const { shareId } = useParams();
   const navigate = useNavigate();
 

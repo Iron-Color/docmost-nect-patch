@@ -44,6 +44,9 @@ export function useShareSearchQuery(
     queryKey: ["share-search", params],
     queryFn: () => searchShare(params),
     enabled: !!params.query,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
   });
 }
 

@@ -25,6 +25,7 @@ Docmost Community Editionへ、複数のユーザー所有スペースと共有�
 | 秘密情報検査               | プッシュとPull RequestのたびにGitleaksを実行します                                   |
 | Discord限定登録            | サーバーと複数ロールのOR/AND条件をOAuthで確認してアカウントを作成できます            |
 | OpenAPIドキュメント         | JSON／YAMLのAPI仕様をページ内に保存し、API一覧・引数・レスポンスを閲覧できます       |
+| 閲覧者を限定したページ共有   | パスワード、Docmostの指定ユーザー・グループ、Discordの指定ユーザー・サーバーメンバーで閲覧制限できます |
 
 リアルタイム共同編集、Draw.io、Excalidraw、Mermaid、通常スペース、
 検索、履歴、コメントなど、Docmost Community Edition本来の機能も利用できます。
@@ -56,6 +57,9 @@ DB移行順序エラーへの対応も含みます。v0.96.0-nect.1の代わり�
 
 Discord限定登録の設定は[Discord OAuth登録ガイド](docs/DISCORD_REGISTRATION.md)を
 参照してください。Discord Botは不要です。
+
+パスワード・Docmostアカウント・Discord認証によるページ共有は
+[閲覧者を限定したページ共有ガイド](docs/RESTRICTED_SHARES.md)を参照してください。
 
 ## 公式Docmostの更新について
 

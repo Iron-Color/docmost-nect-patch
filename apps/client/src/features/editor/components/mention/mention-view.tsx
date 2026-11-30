@@ -37,6 +37,7 @@ export default function MentionView(props: NodeViewProps) {
 
   const { data: sharedPage } = useSharePageQuery({
     pageId: isPageMention && isShareRoute ? slugId : undefined,
+    shareId,
   });
 
   // Without the slugId guard the request resolves to the space home, which

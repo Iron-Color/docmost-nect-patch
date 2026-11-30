@@ -10,6 +10,7 @@ import {
   IShareForPage,
   IShareInfoInput,
   IUpdateShare,
+  ShareAccessStatus,
 } from "@/features/share/types/share.types.ts";
 import { IPagination, QueryParams } from "@/lib/types.ts";
 
@@ -58,4 +59,30 @@ export async function getSharedPageTree(
 ): Promise<ISharedPageTree> {
   const req = await api.post<ISharedPageTree>("/shares/tree", { shareId });
   return req.data;
+}
+
+// Use a same-origin POST so credentials never appear in a URL or query cache.
+async function sharePost<T>(path: string, body: object): Promise<T> {
+  const response = await fetch(`/api/shares/${path}`, {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw new Error("Share access request failed");
+  const result = await response.json();
+  return result.data;
+}
+
+export function getShareAccess(shareId: string) {
+  return sharePost<ShareAccessStatus>("access", { shareId });
+}
+
+export function unlockShare(shareId: string, password: string) {
+  return sharePost<ShareAccessStatus>("unlock", { shareId, password });
+}
+
+export function startDiscordShareAccess(shareId: string) {
+  return sharePost<{ authorizationUrl: string }>("discord/start", { shareId });
 }

@@ -46,6 +46,9 @@ export function useGetShareByIdQuery(
     queryKey: ["share-by-id", shareId],
     queryFn: () => getShareInfo(shareId),
     enabled: !!shareId,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
   });
 
   return query;
@@ -58,6 +61,9 @@ export function useSharePageQuery(
     queryKey: ["shares", shareInput],
     queryFn: () => getSharePageInfo(shareInput),
     enabled: !!shareInput.pageId,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
   });
 
   return query;
@@ -91,7 +97,8 @@ export function useCreateShareMutation() {
     },
     onError: (error) => {
       notifications.show({
-        message: error?.["response"]?.data?.message || t("Failed to share page"),
+        message:
+          error?.["response"]?.data?.message || t("Failed to share page"),
         color: "red",
       });
     },
@@ -174,7 +181,8 @@ export function useGetSharedPageTreeQuery(
     queryKey: ["shared-page-tree", shareId],
     queryFn: () => getSharedPageTree(shareId),
     enabled: !!shareId,
-    placeholderData: keepPreviousData,
-    staleTime: 60 * 60 * 1000,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
   });
 }

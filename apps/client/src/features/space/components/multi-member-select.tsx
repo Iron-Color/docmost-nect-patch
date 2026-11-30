@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useDebouncedValue } from "@mantine/hooks";
 import { Group, MultiSelect, MultiSelectProps, Text } from "@mantine/core";
 import { IGroup } from "@/features/group/types/group.types.ts";
@@ -26,9 +26,13 @@ const renderMultiSelectOption: MultiSelectProps["renderOption"] = ({
     )}
     {option["type"] === "group" && <IconGroupCircle />}
     <div>
-      <Text size="sm" lineClamp={1}>{option.label}</Text>
+      <Text size="sm" lineClamp={1}>
+        {option.label}
+      </Text>
       {option["type"] === "user" && option["email"] && (
-        <Text size="xs" c="dimmed" lineClamp={1}>{option["email"]}</Text>
+        <Text size="xs" c="dimmed" lineClamp={1}>
+          {option["email"]}
+        </Text>
       )}
     </div>
   </Group>
@@ -43,12 +47,25 @@ export function MultiMemberSelect({ value, onChange }: MultiMemberSelectProps) {
     includeUsers: true,
     includeGroups: true,
   });
-  const [data, setData] = useState([]);
+  const [knownMembers, setKnownMembers] = useState<
+    Record<
+      string,
+      {
+        value: string;
+        label: string;
+        type: string;
+        avatarUrl?: string;
+        email?: string;
+      }
+    >
+  >({});
+  const [uncontrolledValue, setUncontrolledValue] = useState<string[]>([]);
+  const selected = value ?? uncontrolledValue;
 
   useEffect(() => {
     if (suggestion) {
       // Extract user and group items
-      const userItems = suggestion?.users.map((user: IUser) => ({
+      const userItems = (suggestion.users ?? []).map((user: IUser) => ({
         value: `user-${user.id}`,
         label: user.name,
         email: user.email,
@@ -56,37 +73,51 @@ export function MultiMemberSelect({ value, onChange }: MultiMemberSelectProps) {
         type: "user",
       }));
 
-      const groupItems = suggestion?.groups.map((group: IGroup) => ({
+      const groupItems = (suggestion.groups ?? []).map((group: IGroup) => ({
         value: `group-${group.id}`,
         label: group.name,
         type: "group",
       }));
 
-      // Create fresh data structure based on current search results
-      const newData = [];
-      
-      if (userItems && userItems.length > 0) {
-        newData.push({
-          group: t("Select a user"),
-          items: userItems,
-        });
-      }
-      
-      if (groupItems && groupItems.length > 0) {
-        newData.push({
-          group: t("Select a group"),
-          items: groupItems,
-        });
-      }
-
-      setData(newData);
+      setKnownMembers((previous) => ({
+        ...previous,
+        ...Object.fromEntries(
+          [...userItems, ...groupItems].map((member) => [member.value, member]),
+        ),
+      }));
     }
-  }, [suggestion, t]);
+  }, [suggestion]);
+
+  const data = useMemo(() => {
+    const visible = new Set([
+      ...selected,
+      ...(suggestion?.users ?? []).map((user) => `user-${user.id}`),
+      ...(suggestion?.groups ?? []).map((group) => `group-${group.id}`),
+    ]);
+    const entries = [...visible].map(
+      (id) =>
+        knownMembers[id] ?? {
+          value: id,
+          label: id.replace(/^(user|group)-/, ""),
+          type: id.startsWith("user-") ? "user" : "group",
+        },
+    );
+    return [
+      {
+        group: t("Select a user"),
+        items: entries.filter((entry) => entry.type === "user"),
+      },
+      {
+        group: t("Select a group"),
+        items: entries.filter((entry) => entry.type === "group"),
+      },
+    ].filter((group) => group.items.length);
+  }, [selected, suggestion, knownMembers, t]);
 
   return (
     <MultiSelect
       data={data}
-      value={value}
+      value={selected}
       renderOption={renderMultiSelectOption}
       hidePickedOptions
       maxDropdownHeight={300}
@@ -98,7 +129,10 @@ export function MultiMemberSelect({ value, onChange }: MultiMemberSelectProps) {
       filter={({ options }) => options}
       clearable
       variant="filled"
-      onChange={onChange}
+      onChange={(next) => {
+        setUncontrolledValue(next);
+        onChange(next);
+      }}
       maxValues={50}
     />
   );

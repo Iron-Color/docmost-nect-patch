@@ -1,5 +1,21 @@
 import { IPage } from "@/features/page/types/page.types.ts";
 
+export type ShareAccessMode = "public" | "password" | "members" | "discord";
+
+export interface ShareAccessSettings {
+  accessMode?: ShareAccessMode;
+  userIds?: string[];
+  groupIds?: string[];
+  discordGuildIds?: string[];
+  discordUserIds?: string[];
+}
+
+export interface ShareAccessStatus {
+  mode: ShareAccessMode;
+  authorized: boolean;
+  shareId: string;
+}
+
 export interface IShare {
   id: string;
   key: string;
@@ -44,7 +60,7 @@ export interface ISharedPage extends IShare {
   features?: string[];
 }
 
-export interface IShareForPage extends IShare {
+export interface IShareForPage extends IShare, ShareAccessSettings {
   level: number;
   sharedPage: ISharePage;
 }
@@ -56,16 +72,18 @@ interface ISharePage {
   icon: string;
 }
 
-export interface ICreateShare {
+export interface ICreateShare extends ShareAccessSettings {
   pageId?: string;
   includeSubPages?: boolean;
   searchIndexing?: boolean;
+  password?: string;
 }
 
 export type IUpdateShare = ICreateShare & { shareId: string; pageId?: string };
 
 export interface IShareInfoInput {
   pageId: string;
+  shareId?: string;
 }
 
 export interface ISharedPageTree {

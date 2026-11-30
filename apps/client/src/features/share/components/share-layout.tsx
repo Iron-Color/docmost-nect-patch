@@ -15,8 +15,18 @@ import { useDocsAccent } from "@/features/public-space/theme/docs-theme.ts";
 import { buildSharedPageUrl } from "@/features/page/page.utils.ts";
 import { ShareSearchSpotlight } from "@/features/search/components/share-search-spotlight.tsx";
 import { shareSearchSpotlight } from "@/features/search/constants";
+import ShareAccessGate from "./share-access-gate";
 
 export default function ShareLayout() {
+  const { shareId } = useParams();
+  return (
+    <ShareAccessGate shareId={shareId}>
+      <ShareContent />
+    </ShareAccessGate>
+  );
+}
+
+function ShareContent() {
   const { shareId } = useParams();
   const { data } = useGetSharedPageTreeQuery(shareId);
 
@@ -34,6 +44,10 @@ export default function ShareLayout() {
   useEffect(() => {
     setSharedPageTree(data || null);
     setSharedTreeData(treeData);
+    return () => {
+      setSharedPageTree(null);
+      setSharedTreeData(null);
+    };
   }, [data, treeData, setSharedPageTree, setSharedTreeData]);
 
   const surface = useMemo<DocsSurface>(

@@ -3,6 +3,7 @@ import { useCallback, useState } from "react";
 import { createPortal } from "react-dom";
 import swaggerStyles from "swagger-ui-react/swagger-ui.css?raw";
 import classes from "./openapi.module.css";
+import { SafeOpenApiMarkdown } from "./safe-openapi-markdown";
 
 // Specs remain inside Docmost. Disable remote validation, reference fetching and execution.
 export const openApiViewerOptions = {
@@ -56,7 +57,11 @@ export default function OpenApiDocument({
               displayOperationId
               plugins={[
                 () => ({
-                  components: { authorizeBtn: () => null, auths: () => null },
+                  components: {
+                    authorizeBtn: () => null,
+                    auths: () => null,
+                    Markdown: SafeOpenApiMarkdown,
+                  },
                 }),
               ]}
             />

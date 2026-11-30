@@ -136,6 +136,7 @@ export default function LinkView(props: MarkViewProps) {
 
   const { data: sharedPageData } = useSharePageQuery({
     pageId: isPopoverVisible && slugId && isShareRoute ? slugId : null,
+    shareId,
   });
 
   // Resolved eagerly (not gated on the popover): an unresolvable target must
