@@ -20,6 +20,9 @@ The release workflow runs verification first, including the production dependenc
 audit, PostgreSQL migration and restricted share access tests, and client and
 targeted server tests. It verifies the image meets the server updater's runtime
 contract before publishing release metadata.
+Both published image architectures are scanned by a checksum-pinned Trivy
+binary in a separate job without repository write permissions; the release
+reports high/critical findings and rejects fixable high/critical findings.
 
 Do not publish a release from an uncommitted worktree or manually move an
 existing release tag.
