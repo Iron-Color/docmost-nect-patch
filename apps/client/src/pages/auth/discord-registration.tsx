@@ -51,6 +51,16 @@ export default function DiscordRegistrationPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [token] = useState(readRegistrationToken);
+  // Keep the credential out of browser history after capturing it in memory.
+  useEffect(() => {
+    if (token) {
+      window.history.replaceState(
+        null,
+        "",
+        window.location.pathname + window.location.search,
+      );
+    }
+  }, [token]);
   const [isStarting, setIsStarting] = useState(false);
   const [isCompleting, setIsCompleting] = useState(false);
   const statusQuery = useDiscordRegistrationStatusQuery();

@@ -6,7 +6,10 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { createHash, randomBytes } from 'node:crypto';
+import {
+  newDiscordBrowserNonce,
+  hashDiscordRegistrationToken,
+} from '../../common/helpers/discord-browser-binding';
 import { InjectKysely } from 'nestjs-kysely';
 import { KyselyDB } from '@docmost/db/types/kysely.types';
 import { UserRepo } from '@docmost/db/repos/user/user.repo';
@@ -194,7 +197,10 @@ export class DiscordRegistrationService {
     });
   }
 
-  async start(workspace: Workspace): Promise<{ authorizeUrl: string }> {
+  async start(
+    workspace: Workspace,
+    browserNonce: string,
+  ): Promise<{ authorizeUrl: string }> {
     this.assertFeatureAvailable(workspace);
 
     const hasRule = await this.db
@@ -207,7 +213,7 @@ export class DiscordRegistrationService {
       throw new BadRequestException('Discord registration is not enabled');
     }
 
-    const state = this.generateOpaqueToken();
+    const state = newDiscordBrowserNonce();
     const now = new Date();
 
     await executeTx(this.db, async (trx) => {
@@ -219,7 +225,7 @@ export class DiscordRegistrationService {
       await trx
         .insertInto('discordRegistrationAttempts')
         .values({
-          stateHash: this.hashToken(state),
+          stateHash: hashDiscordRegistrationToken(state, browserNonce, 'state'),
           workspaceId: workspace.id,
           expiresAt: new Date(now.getTime() + REGISTRATION_TTL_MS),
         })
@@ -243,13 +249,18 @@ export class DiscordRegistrationService {
     code: string,
     state: string,
     workspace: Workspace,
+    browserNonce: string | undefined,
   ): Promise<string> {
     this.assertFeatureAvailable(workspace);
 
     const attempt = await this.db
       .selectFrom('discordRegistrationAttempts')
       .selectAll()
-      .where('stateHash', '=', this.hashToken(state))
+      .where(
+        'stateHash',
+        '=',
+        hashDiscordRegistrationToken(state, browserNonce, 'state'),
+      )
       .where('workspaceId', '=', workspace.id)
       .where('completedAt', 'is', null)
       .executeTakeFirst();
@@ -296,12 +307,16 @@ export class DiscordRegistrationService {
       );
     }
 
-    const registrationToken = this.generateOpaqueToken();
+    const registrationToken = newDiscordBrowserNonce();
     const updated = await this.db
       .updateTable('discordRegistrationAttempts')
       .set({
         stateHash: null,
-        registrationTokenHash: this.hashToken(registrationToken),
+        registrationTokenHash: hashDiscordRegistrationToken(
+          registrationToken,
+          browserNonce,
+          'registration',
+        ),
         discordUserId: discordUser.id,
         discordEmail: discordUser.email.toLowerCase(),
         discordName:
@@ -322,8 +337,16 @@ export class DiscordRegistrationService {
     return registrationToken;
   }
 
-  async getRegistrationSession(token: string, workspaceId: string) {
-    const attempt = await this.getVerifiedAttempt(token, workspaceId);
+  async getRegistrationSession(
+    token: string,
+    workspaceId: string,
+    browserNonce: string | undefined,
+  ) {
+    const attempt = await this.getVerifiedAttempt(
+      token,
+      workspaceId,
+      browserNonce,
+    );
     return {
       name: attempt.discordName,
       email: attempt.discordEmail,
@@ -334,6 +357,7 @@ export class DiscordRegistrationService {
   async complete(
     dto: CompleteDiscordRegistrationDto,
     workspace: Workspace,
+    browserNonce: string | undefined,
   ): Promise<User> {
     validateSsoEnforcement(workspace);
 
@@ -344,7 +368,15 @@ export class DiscordRegistrationService {
         const attempt = await trx
           .selectFrom('discordRegistrationAttempts')
           .selectAll()
-          .where('registrationTokenHash', '=', this.hashToken(dto.token))
+          .where(
+            'registrationTokenHash',
+            '=',
+            hashDiscordRegistrationToken(
+              dto.token,
+              browserNonce,
+              'registration',
+            ),
+          )
           .where('workspaceId', '=', workspace.id)
           .where('completedAt', 'is', null)
           .forUpdate()
@@ -472,7 +504,11 @@ export class DiscordRegistrationService {
     return newUser;
   }
 
-  private async getVerifiedAttempt(token: string, workspaceId: string) {
+  private async getVerifiedAttempt(
+    token: string,
+    workspaceId: string,
+    browserNonce: string | undefined,
+  ) {
     const attempt = await this.db
       .selectFrom('discordRegistrationAttempts')
       .select([
@@ -482,7 +518,11 @@ export class DiscordRegistrationService {
         'expiresAt',
         'verifiedAt',
       ])
-      .where('registrationTokenHash', '=', this.hashToken(token))
+      .where(
+        'registrationTokenHash',
+        '=',
+        hashDiscordRegistrationToken(token, browserNonce, 'registration'),
+      )
       .where('workspaceId', '=', workspaceId)
       .where('completedAt', 'is', null)
       .executeTakeFirst();
@@ -597,13 +637,5 @@ export class DiscordRegistrationService {
 
   private getCallbackUrl(workspace: Workspace): string {
     return `${this.domainService.getUrl(workspace.hostname)}/api/auth/discord-registration/callback`;
-  }
-
-  private generateOpaqueToken(): string {
-    return randomBytes(32).toString('base64url');
-  }
-
-  private hashToken(token: string): string {
-    return createHash('sha256').update(token).digest('hex');
   }
 }

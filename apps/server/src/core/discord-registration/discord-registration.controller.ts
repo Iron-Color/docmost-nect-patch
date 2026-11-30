@@ -7,10 +7,11 @@ import {
   HttpStatus,
   Post,
   Query,
+  Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
-import { FastifyReply } from 'fastify';
+import { FastifyReply, FastifyRequest } from 'fastify';
 import { SkipThrottle, ThrottlerGuard } from '@nestjs/throttler';
 import { DiscordRegistrationService } from './discord-registration.service';
 import {
@@ -38,6 +39,13 @@ import {
 } from '../../integrations/throttle/throttler-names';
 import { SkipTransform } from '../../common/decorators/skip-transform.decorator';
 import { DomainService } from '../../integrations/environment/domain.service';
+import {
+  DISCORD_BROWSER_TTL_SECONDS,
+  newDiscordBrowserNonce,
+} from '../../common/helpers/discord-browser-binding';
+
+const BROWSER_COOKIE = 'discordRegistrationNonce';
+const BROWSER_COOKIE_PATH = '/api/auth/discord-registration';
 
 @SkipThrottle({ ...ALL_NAMED_THROTTLERS_SKIPPED, [AUTH_THROTTLER]: false })
 @UseGuards(JwtAuthGuard, ThrottlerGuard)
@@ -97,8 +105,18 @@ export class DiscordRegistrationController {
   @Public()
   @Post('start')
   @HttpCode(HttpStatus.OK)
-  async start(@AuthWorkspace() workspace: Workspace) {
-    return this.discordRegistrationService.start(workspace);
+  async start(
+    @AuthWorkspace() workspace: Workspace,
+    @Res({ passthrough: true }) res: FastifyReply,
+  ) {
+    const nonce = newDiscordBrowserNonce();
+    const result = await this.discordRegistrationService.start(
+      workspace,
+      nonce,
+    );
+    this.setBrowserCookie(res, nonce);
+    res.header('Cache-Control', 'private, no-store');
+    return result;
   }
 
   @Public()
@@ -107,9 +125,12 @@ export class DiscordRegistrationController {
   async callback(
     @Query() query: DiscordOAuthCallbackDto,
     @AuthWorkspace() workspace: Workspace,
+    @Req() req: FastifyRequest,
     @Res() res: FastifyReply,
   ) {
     const registrationPage = `${this.domainService.getUrl(workspace.hostname)}/register/discord`;
+    res.header('Cache-Control', 'private, no-store');
+    res.header('Referrer-Policy', 'no-referrer');
 
     if (query.error || !query.code) {
       return res.redirect(
@@ -123,7 +144,10 @@ export class DiscordRegistrationController {
         query.code,
         query.state,
         workspace,
+        req.cookies?.[BROWSER_COOKIE],
       );
+      // The service has verified the nonce; renew for the completion step.
+      this.setBrowserCookie(res, req.cookies[BROWSER_COOKIE]);
       return res.redirect(
         `${registrationPage}#token=${encodeURIComponent(token)}`,
         HttpStatus.FOUND,
@@ -144,10 +168,14 @@ export class DiscordRegistrationController {
   async session(
     @Body() dto: DiscordRegistrationTokenDto,
     @AuthWorkspace() workspace: Workspace,
+    @Req() req: FastifyRequest,
+    @Res({ passthrough: true }) res: FastifyReply,
   ) {
+    res.header('Cache-Control', 'private, no-store');
     return this.discordRegistrationService.getRegistrationSession(
       dto.token,
       workspace.id,
+      req.cookies?.[BROWSER_COOKIE],
     );
   }
 
@@ -157,9 +185,16 @@ export class DiscordRegistrationController {
   async complete(
     @Body() dto: CompleteDiscordRegistrationDto,
     @AuthWorkspace() workspace: Workspace,
+    @Req() req: FastifyRequest,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    const user = await this.discordRegistrationService.complete(dto, workspace);
+    res.header('Cache-Control', 'private, no-store');
+    const user = await this.discordRegistrationService.complete(
+      dto,
+      workspace,
+      req.cookies?.[BROWSER_COOKIE],
+    );
+    res.clearCookie(BROWSER_COOKIE, { path: BROWSER_COOKIE_PATH });
 
     if (workspace.enforceMfa) {
       return { requiresLogin: true };
@@ -184,5 +219,15 @@ export class DiscordRegistrationController {
     ) {
       throw new ForbiddenException();
     }
+  }
+
+  private setBrowserCookie(res: FastifyReply, nonce: string): void {
+    res.setCookie(BROWSER_COOKIE, nonce, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: this.environmentService.isHttps(),
+      path: BROWSER_COOKIE_PATH,
+      maxAge: DISCORD_BROWSER_TTL_SECONDS,
+    });
   }
 }
