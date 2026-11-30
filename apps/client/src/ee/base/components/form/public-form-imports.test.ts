@@ -8,7 +8,9 @@ vi.mock("@/ee/base/property-types/property-type.registry", () => {
 });
 
 describe("the public form page", () => {
+  // A cold transform of the route's dependency graph can exceed 5s,
+  // particularly in Windows workspaces. Preserve the import-boundary assertion.
   it("loads without the property registry", async () => {
     await expect(import("@/ee/base/pages/public-form-page.tsx")).resolves.toBeDefined();
-  });
+  }, 30_000);
 });
