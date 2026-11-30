@@ -22,14 +22,14 @@ export function PublicSpaceSearchSpotlight({
   const [titleOnly, setTitleOnly] = useState(false);
   const [debouncedSearchQuery] = useDebouncedValue(query, 300);
 
-  const { data: searchResults } = usePublicSpaceSearchQuery({
+  const { data: searchResults, isError } = usePublicSpaceSearchQuery({
     query: debouncedSearchQuery,
     spaceSlug,
     ...(titleOnly && { titleOnly: true }),
   });
 
   const pages = (
-    searchResults && searchResults.length > 0 ? searchResults : []
+    !isError && searchResults && searchResults.length > 0 ? searchResults : []
   ).map((page) => (
     <Spotlight.Action
       key={page.id}

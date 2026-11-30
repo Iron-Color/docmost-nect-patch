@@ -18,7 +18,8 @@ import { publicSpaceSearchSpotlight } from "@/features/search/constants";
 
 export default function PublicSpaceLayout() {
   const { spaceSlug } = useParams();
-  const { data } = usePublicSpaceTreeQuery(spaceSlug);
+  const { data: fetchedData, isError } = usePublicSpaceTreeQuery(spaceSlug);
+  const data = isError ? undefined : fetchedData;
 
   useDocsAccent(data?.appearance);
 
@@ -33,6 +34,10 @@ export default function PublicSpaceLayout() {
   useEffect(() => {
     setPublicSpaceTree(data || null);
     setPublicSpaceTreeData(treeData);
+    return () => {
+      setPublicSpaceTree(null);
+      setPublicSpaceTreeData(null);
+    };
   }, [data, treeData, setPublicSpaceTree, setPublicSpaceTreeData]);
 
   const surface = useMemo<DocsSurface>(() => {

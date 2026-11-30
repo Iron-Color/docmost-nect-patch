@@ -32,8 +32,11 @@ export function usePublicSpaceTreeQuery(
     queryKey: ["public-space-tree", spaceSlug],
     queryFn: () => getPublicSpaceTree(spaceSlug),
     enabled: !!spaceSlug,
-    placeholderData: keepPreviousData,
-    staleTime: 60 * 60 * 1000,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+    refetchInterval: 60_000,
   });
 }
 
@@ -46,6 +49,11 @@ export function usePublicSpacePageQuery(params: {
     queryKey: ["public-space-page", params],
     queryFn: () => getPublicSpacePage(params),
     enabled: !!params.spaceSlug,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: !params.contentless,
+    refetchInterval: params.contentless ? false : 60_000,
   });
 }
 

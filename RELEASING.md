@@ -16,5 +16,10 @@ image with that commit SHA, and sets `SOURCE_CODE_URL` to the matching GitHub
 tree. GitHub's source archives attached to the release therefore correspond to
 the image source.
 
+The release workflow runs verification first, including the production dependency
+audit, PostgreSQL migration and restricted share access tests, and client and
+targeted server tests. It verifies the image meets the server updater's runtime
+contract before publishing release metadata.
+
 Do not publish a release from an uncommitted worktree or manually move an
 existing release tag.

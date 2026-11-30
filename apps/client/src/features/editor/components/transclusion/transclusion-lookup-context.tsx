@@ -100,6 +100,19 @@ export function TransclusionLookupProvider({
       for (const w of waiters) w();
     };
 
+    const markUnavailable = (key: LookupKey) => {
+      const [sourcePageId, transclusionId] = key.split("::");
+      const result: TransclusionLookup = {
+        sourcePageId,
+        transclusionId,
+        status: "no_access",
+      };
+      resultCacheRef.current.delete(key);
+      subscribersRef.current
+        .get(key)
+        ?.forEach((subscriber) => subscriber.setResult(result));
+    };
+
     try {
       const activeShareId = shareIdRef.current;
       const activeSpaceSlug = spaceSlugRef.current;
@@ -114,6 +127,21 @@ export function TransclusionLookupProvider({
               references,
             })
           : await lookupTransclusion({ references });
+      if (
+        activeShareId !== shareIdRef.current ||
+        activeSpaceSlug !== spaceSlugRef.current
+      ) {
+        for (const key of keys) {
+          inFlightRef.current.delete(key);
+          markUnavailable(key);
+          resolveWaiters(key);
+        }
+        return;
+      }
+      const publicContext = Boolean(activeShareId || activeSpaceSlug);
+      const returnedKeys = new Set(
+        items.map((item) => `${item.sourcePageId}::${item.transclusionId}`),
+      );
       for (const r of items) {
         const key = `${r.sourcePageId}::${r.transclusionId}`;
         resultCacheRef.current.set(key, r);
@@ -124,11 +152,21 @@ export function TransclusionLookupProvider({
         }
         resolveWaiters(key);
       }
+      if (publicContext) {
+        for (const key of keys) {
+          if (!returnedKeys.has(key)) {
+            inFlightRef.current.delete(key);
+            markUnavailable(key);
+            resolveWaiters(key);
+          }
+        }
+      }
     } catch {
       // Network error — leave subscribers in pending state and clear the
       // in-flight flag so a future subscribe can retry.
       for (const k of keys) {
         inFlightRef.current.delete(k);
+        if (shareIdRef.current || spaceSlugRef.current) markUnavailable(k);
         resolveWaiters(k);
       }
     }
@@ -188,6 +226,20 @@ export function TransclusionLookupProvider({
   );
 
   const isPublic = !!shareId || !!spaceSlug;
+  useEffect(() => {
+    if (!isPublic) return;
+    const revalidate = () => {
+      for (const key of subscribersRef.current.keys()) {
+        if (!inFlightRef.current.has(key)) enqueue(key);
+      }
+    };
+    const timer = window.setInterval(revalidate, 60_000);
+    window.addEventListener("focus", revalidate);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", revalidate);
+    };
+  }, [isPublic, enqueue]);
   const value = useMemo<ContextValue>(
     () => ({ subscribe, refresh, isPublic }),
     [subscribe, refresh, isPublic],

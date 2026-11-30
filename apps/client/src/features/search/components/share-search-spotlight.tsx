@@ -19,13 +19,13 @@ export function ShareSearchSpotlight({ shareId }: ShareSearchSpotlightProps) {
   const [query, setQuery] = useState("");
   const [debouncedSearchQuery] = useDebouncedValue(query, 300);
 
-  const { data: searchResults } = useShareSearchQuery({
+  const { data: searchResults, isError } = useShareSearchQuery({
     query: debouncedSearchQuery,
     shareId,
   });
 
   const pages = (
-    searchResults && searchResults.length > 0 ? searchResults : []
+    !isError && searchResults && searchResults.length > 0 ? searchResults : []
   ).map((page) => (
     <Spotlight.Action
       key={page.id}
@@ -51,7 +51,7 @@ export function ShareSearchSpotlight({ shareId }: ShareSearchSpotlightProps) {
               dangerouslySetInnerHTML={{
                 __html: DOMPurify.sanitize(page.highlight, {
                   ALLOWED_TAGS: ["mark", "em", "strong", "b"],
-                  ALLOWED_ATTR: []
+                  ALLOWED_ATTR: [],
                 }),
               }}
             />

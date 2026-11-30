@@ -56,6 +56,7 @@ export function useGetShareByIdQuery(
 
 export function useSharePageQuery(
   shareInput: Partial<IShareInfoInput>,
+  revalidate = false,
 ): UseQueryResult<ISharedPage, Error> {
   const query = useQuery({
     queryKey: ["shares", shareInput],
@@ -64,6 +65,8 @@ export function useSharePageQuery(
     staleTime: 0,
     gcTime: 0,
     refetchOnMount: "always",
+    refetchOnWindowFocus: revalidate,
+    refetchInterval: revalidate ? 60_000 : false,
   });
 
   return query;
@@ -184,5 +187,7 @@ export function useGetSharedPageTreeQuery(
     staleTime: 0,
     gcTime: 0,
     refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+    refetchInterval: 60_000,
   });
 }

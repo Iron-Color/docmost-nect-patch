@@ -28,7 +28,8 @@ export default function ShareLayout() {
 
 function ShareContent() {
   const { shareId } = useParams();
-  const { data } = useGetSharedPageTreeQuery(shareId);
+  const { data: fetchedData, isError } = useGetSharedPageTreeQuery(shareId);
+  const data = isError ? undefined : fetchedData;
 
   // Shares have no appearance settings; apply the default docs accent.
   useDocsAccent(undefined);
