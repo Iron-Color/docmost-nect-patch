@@ -107,6 +107,70 @@ jobs:
           expected_version="${expected_version%-nect.*}"
           test "$(docker run --rm --network none --entrypoint node "$IMAGE" -p "require('/app/package.json').version")" = "$expected_version"
 
+      - name: Boot the built image with disposable PostgreSQL and Redis
+        shell: bash
+        timeout-minutes: 8
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          prefix="docmost-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          network="${prefix}-network"
+          db="${prefix}-db"
+          redis="${prefix}-redis"
+          app="${prefix}-app"
+          cleanup() {
+            docker rm -fv "$app" "$redis" "$db" >/dev/null 2>&1 || true
+            docker network rm "$network" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          pg_password="$(openssl rand -hex 24)"
+          app_secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$pg_password"
+          echo "::add-mask::$app_secret"
+          docker pull postgres:18
+          docker pull redis:8
+          docker network create --internal "$network" >/dev/null
+          docker run -d --name "$db" --network "$network" --network-alias db \
+            -e POSTGRES_USER=docmost -e POSTGRES_DB=docmost \
+            -e POSTGRES_PASSWORD="$pg_password" postgres:18 >/dev/null
+          docker run -d --name "$redis" --network "$network" --network-alias redis \
+            redis:8 >/dev/null
+
+          ready=false
+          for attempt in {1..60}; do
+            if docker exec "$db" pg_isready -h 127.0.0.1 -U docmost -d docmost >/dev/null 2>&1 \
+              && test "$(docker exec "$redis" redis-cli ping 2>/dev/null)" = PONG; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$ready" != true ]]; then
+            docker logs --tail 80 "$db" >&2
+            docker logs --tail 80 "$redis" >&2
+            exit 1
+          fi
+
+          docker run -d --name "$app" --network "$network" \
+            -e APP_URL=http://localhost:3000 -e APP_SECRET="$app_secret" \
+            -e DATABASE_URL="postgresql://docmost:$pg_password@db:5432/docmost" \
+            -e REDIS_URL=redis://redis:6379 "$IMAGE" >/dev/null
+
+          for attempt in {1..90}; do
+            if docker exec "$app" node -e "fetch('http://127.0.0.1:3000/api/health',{signal:AbortSignal.timeout(4000)}).then(async r=>{const body=await r.json();process.exit(r.ok&&body.status==='ok'?0:1)}).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+              echo 'Docmost startup, database migrations and health check passed.'
+              exit 0
+            fi
+            if [[ "$(docker inspect "$app" --format '{{.State.Running}}')" != true ]]; then
+              break
+            fi
+            sleep 2
+          done
+          docker logs --tail 120 "$app" >&2
+          exit 1
+
   scan:
     needs: build
     runs-on: ubuntu-latest
