@@ -269,8 +269,14 @@ export class DiscordRegistrationService {
       throw new BadRequestException('Discord registration session expired');
     }
 
-    const accessToken = await this.exchangeAuthorizationCode(code, workspace);
-    const discordUser = await this.getDiscordUser(accessToken);
+    // A single deadline caps all provider requests, even with many server rules.
+    const signal = AbortSignal.timeout(20_000);
+    const accessToken = await this.exchangeAuthorizationCode(
+      code,
+      workspace,
+      signal,
+    );
+    const discordUser = await this.getDiscordUser(accessToken, signal);
 
     if (
       !discordUser.id ||
@@ -288,7 +294,11 @@ export class DiscordRegistrationService {
       .where('workspaceId', '=', workspace.id)
       .execute();
 
-    const matchedConfig = await this.findMatchingConfig(accessToken, configs);
+    const matchedConfig = await this.findMatchingConfig(
+      accessToken,
+      configs,
+      signal,
+    );
     if (!matchedConfig) {
       throw new ForbiddenException(
         'Your Discord account does not have an allowed server role',
@@ -327,6 +337,7 @@ export class DiscordRegistrationService {
       })
       .where('id', '=', attempt.id)
       .where('stateHash', 'is not', null)
+      .where('expiresAt', '>', new Date())
       .returning('id')
       .executeTakeFirst();
 
@@ -359,7 +370,7 @@ export class DiscordRegistrationService {
     workspace: Workspace,
     browserNonce: string | undefined,
   ): Promise<User> {
-    validateSsoEnforcement(workspace);
+    this.assertFeatureAvailable(workspace);
 
     let newUser: User;
 
@@ -481,7 +492,8 @@ export class DiscordRegistrationService {
           'This Discord account or email is already registered',
         );
       }
-      this.logger.error('Failed to complete Discord registration', error);
+      // Database exceptions may include user-supplied account information.
+      this.logger.error('Failed to complete Discord registration');
       throw new BadRequestException('Failed to create account');
     }
 
@@ -539,6 +551,7 @@ export class DiscordRegistrationService {
   private async exchangeAuthorizationCode(
     code: string,
     workspace: Workspace,
+    signal: AbortSignal,
   ): Promise<string> {
     const response = await fetch(`${DISCORD_API_URL}/oauth2/token`, {
       method: 'POST',
@@ -550,7 +563,8 @@ export class DiscordRegistrationService {
         code,
         redirect_uri: this.getCallbackUrl(workspace),
       }),
-      signal: AbortSignal.timeout(10_000),
+      signal,
+      redirect: 'error',
     });
 
     if (!response.ok) {
@@ -567,10 +581,12 @@ export class DiscordRegistrationService {
 
   private async getDiscordUser(
     accessToken: string,
+    signal: AbortSignal,
   ): Promise<DiscordUserResponse> {
     const response = await fetch(`${DISCORD_API_URL}/users/@me`, {
       headers: { Authorization: `Bearer ${accessToken}` },
-      signal: AbortSignal.timeout(10_000),
+      signal,
+      redirect: 'error',
     });
     if (!response.ok) {
       throw new BadRequestException('Could not read your Discord profile');
@@ -581,6 +597,7 @@ export class DiscordRegistrationService {
   private async findMatchingConfig(
     accessToken: string,
     configs: DiscordRegistrationRule[],
+    signal: AbortSignal,
   ): Promise<DiscordRegistrationRule | null> {
     const configsByGuild = new Map<string, DiscordRegistrationRule[]>();
     for (const config of configs) {
@@ -594,7 +611,8 @@ export class DiscordRegistrationService {
         `${DISCORD_API_URL}/users/@me/guilds/${guildId}/member`,
         {
           headers: { Authorization: `Bearer ${accessToken}` },
-          signal: AbortSignal.timeout(10_000),
+          signal,
+          redirect: 'error',
         },
       );
 
