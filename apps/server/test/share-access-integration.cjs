@@ -50,10 +50,17 @@ async function run(db) {
   });
   const tokenService = new TokenService(jwt, environment);
   const pagePermissionRepo = new PagePermissionRepo(db, undefined, undefined);
+  const shareRepo = new ShareRepo(db, undefined);
+  const pageRepo = new PageRepo(
+    db,
+    undefined,
+    { emit() {} },
+    pagePermissionRepo,
+  );
   const shareAccess = new ShareAccessService(
     db,
-    new ShareRepo(db, undefined),
-    new PageRepo(db, undefined, undefined, pagePermissionRepo),
+    shareRepo,
+    pageRepo,
     pagePermissionRepo,
     tokenService,
     environment,
@@ -449,8 +456,83 @@ async function run(db) {
     status: 404,
   });
   await canAccessFile(independent, { cookies: {} });
+  // Trashing protected roots must preserve the restrictions and rotate the
+  // grant version. Refuse restoring a child alone if that would detach it.
+  const trashedRoot = await makePage('restore-root', null);
+  const trashedChild = await makePage('restore-child', trashedRoot.id);
+  const trashedShare = await makeShare(trashedRoot, 'restore-share', true);
+  const restorePassword = 'fixture-restore-password';
+  const originalPolicy = await writePolicy(trashedShare, {
+    accessMode: 'password',
+    password: restorePassword,
+  });
+  const beforeTrash = fakeReply();
+  await shareAccess.unlock(
+    trashedShare.key,
+    workspace.id,
+    restorePassword,
+    beforeTrash.reply,
+  );
+  assert.equal(await canAccess(trashedShare, beforeTrash.request), true);
+  await pageRepo.removePage(trashedRoot.id, directUser.id, workspace.id);
+  assert.notEqual(
+    (await shareAccess.getPolicy(trashedShare.id)).version,
+    originalPolicy.version,
+  );
+  await assert.rejects(
+    () => shareAccess.getShareAndPolicy(trashedShare.key, workspace.id),
+    { status: 404 },
+  );
+  await assert.rejects(
+    () => pageRepo.restorePage(trashedChild.id, workspace.id),
+    { status: 400 },
+  );
+  assert.ok(
+    (await pageRepo.findById(trashedChild.id)).deletedAt,
+    'Rejected restore must not resurrect the child',
+  );
+  await pageRepo.restorePage(trashedRoot.id, workspace.id);
+  assert.equal((await pageRepo.findById(trashedChild.id)).deletedAt, null);
+  assert.equal(
+    (await pageRepo.findById(trashedChild.id)).parentPageId,
+    trashedRoot.id,
+  );
+  assert.equal(
+    await canAccess(trashedShare, beforeTrash.request),
+    false,
+    'Old grant cannot reopen restored content',
+  );
+  assert.deepEqual(await pageAccess([trashedRoot, trashedChild]), new Set());
+  const afterRestore = fakeReply();
+  await shareAccess.unlock(
+    trashedShare.key,
+    workspace.id,
+    restorePassword,
+    afterRestore.reply,
+  );
+  await canAccessFile(trashedChild, afterRestore.request);
+
+  // A workspace/space setting that disables ordinary link sharing must not
+  // delete policies and expose the pages later through a published space.
+  const beforeDisable = await shareAccess.getPolicy(trashedShare.id);
+  await db
+    .transaction()
+    .execute((trx) => shareRepo.deleteBySpaceId(space.id, trx));
+  assert.ok(await shareRepo.findById(trashedShare.id));
+  const afterDisable = await shareAccess.getPolicy(trashedShare.id);
+  assert.notEqual(afterDisable.version, beforeDisable.version);
+  assert.equal(await canAccess(trashedShare, afterRestore.request), false);
+  assert.equal(await shareRepo.findById(siblingShare.id), undefined);
+  await db
+    .transaction()
+    .execute((trx) => shareRepo.deleteByWorkspaceId(workspace.id, trx));
+  assert.notEqual(
+    (await shareAccess.getPolicy(trashedShare.id)).version,
+    afterDisable.version,
+  );
+  assert.deepEqual(await pageAccess([trashedRoot, trashedChild]), new Set());
   console.log(
-    'PASS restricted share policies: real PostgreSQL persistence, nested links, member revocation, grant revocation, workspace isolation, and file access',
+    'PASS restricted share policies: real PostgreSQL persistence, nested links, safe moves/trash/restore, member and grant revocation, workspace isolation, and file access',
   );
 }
 
