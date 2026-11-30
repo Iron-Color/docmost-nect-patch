@@ -3,10 +3,9 @@
 この手順は、Docker Composeで稼働しているDocmost Community Editionを
 Docmost Nect Patchへ更新する場合を対象にしています。
 
-対象リリースは[v0.96.0-nect.3](https://github.com/Iron-Color/docmost-nect-patch/releases/tag/v0.96.0-nect.3)です。
-公式Docmost v0.96.0と、ページ内のOpenAPIドキュメント表示を含みます。
-v0.96.0-nect.1で発生したDB移行順序エラーを修正しています。
-OpenAPIの表示枠は内容に合わせて高さが変わり、ページ全体をスクロールして閲覧できます。
+対象リリースは[v0.98.0-nect.1](https://github.com/Iron-Color/docmost-nect-patch/releases/tag/v0.98.0-nect.1)です。
+公式Docmost v0.98.0、ページ内OpenAPIドキュメント表示、閲覧制限付き共有を含みます。
+既存のDB移行順序との互換性を維持し、公式版・旧派生版からの更新と新規導入を検証済みです。
 
 ## 1. バックアップ
 
@@ -21,7 +20,7 @@ docmostサービスのimageを次の固定ダイジェストへ変更します�
 
     services:
       docmost:
-        image: ghcr.io/iron-color/docmost-nect-patch@sha256:5ed738615d0143e62ccb2d36711430f5bb8c9d5b3728397a49c9cf8f696f2eff
+        image: ghcr.io/iron-color/docmost-nect-patch@sha256:5348a4e2179f2ea0c230ef65c0c38745302e9039d0645736438f052f21f61a56
 
 db、redis、volumes、APP_SECRET、データベースのパスワードは変更しません。
 docmostサービスにbuild設定がある場合は削除します。
@@ -45,6 +44,7 @@ docmostサービスにbuild設定がある場合は削除します。
 表示されることを確認してください。
 ページ内で`/openapi`を選択し、JSON／YAMLの仕様を保存して表示できることも
 確認してください。詳しくは[OpenAPIドキュメントガイド](OPENAPI.md)を参照してください。
+共有機能の使い方とDiscordの設定は[閲覧者を限定したページ共有](RESTRICTED_SHARES.md)を参照してください。
 
 ## ロールバック
 

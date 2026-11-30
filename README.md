@@ -32,19 +32,20 @@ Docmost Community Editionへ、複数のユーザー所有スペースと共有�
 
 ## 現在のリリース
 
-- バージョン: [v0.96.0-nect.3](https://github.com/Iron-Color/docmost-nect-patch/releases/tag/v0.96.0-nect.3)
-- Dockerイメージ: ghcr.io/iron-color/docmost-nect-patch:v0.96.0-nect.3
+- バージョン: [v0.98.0-nect.1](https://github.com/Iron-Color/docmost-nect-patch/releases/tag/v0.98.0-nect.1)
+- Dockerイメージ: ghcr.io/iron-color/docmost-nect-patch:v0.98.0-nect.1
 - 対応CPU: linux/amd64、linux/arm64
-- ベースにした公式リリース: [v0.96.0](https://github.com/docmost/docmost/releases/tag/v0.96.0)（[9b3e5dd3](https://github.com/docmost/docmost/commit/9b3e5dd3dc21588fa20c02c5b8646d2f46ee73af)）
-- 配布イメージのソースコミット: [7c7fafcc](https://github.com/Iron-Color/docmost-nect-patch/commit/7c7fafcc29d4cc38dd117cf80a3c0c114f7cf144)
+- ベースにした公式リリース: [v0.98.0](https://github.com/docmost/docmost/releases/tag/v0.98.0)（[ac6ef604](https://github.com/docmost/docmost/commit/ac6ef60473403cbd519045cbd6046e2e8145e6f6)）
+- 配布イメージのソースコミット: [cd497955](https://github.com/Iron-Color/docmost-nect-patch/commit/cd4979554dfcdb5984bb84513ae52284ad6ed4bc)
 
-v0.96.0-nect.3では、OpenAPIの表示枠を内容に合わせて伸縮させ、枠内の縦スクロールを
-解消しました。v0.96.0-nect.2で修正した、公式版・旧派生版から更新するときの
-DB移行順序エラーへの対応も含みます。v0.96.0-nect.1の代わりに最新版を利用してください。
+v0.98.0-nect.1では、公式Docmost v0.98.0に更新し、パスワード・Docmostの指定ユーザーや
+グループ・Discordの指定ユーザーやサーバーメンバーによる閲覧制限付き共有を追加しました。
+既存のOpenAPI機能、Discord限定登録、ユーザー所有スペース、DB移行互換性を維持しています。
+リリース時にDB移行、共有認証、コンテナ起動、両CPU向けイメージの脆弱性検査を実施しています。
 
 本番環境では、タグよりも次の固定ダイジェストを推奨します。
 
-    ghcr.io/iron-color/docmost-nect-patch@sha256:5ed738615d0143e62ccb2d36711430f5bb8c9d5b3728397a49c9cf8f696f2eff
+    ghcr.io/iron-color/docmost-nect-patch@sha256:5348a4e2179f2ea0c230ef65c0c38745302e9039d0645736438f052f21f61a56
 
 ## 既存環境への導入
 
