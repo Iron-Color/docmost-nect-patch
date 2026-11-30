@@ -30,6 +30,7 @@
   "Save share settings": "共有設定を保存",
   "Share settings saved": "共有設定を保存しました",
   "Failed to save share settings": "共有設定を保存できませんでした",
+  "Failed to load share settings": "共有設定を読み込めませんでした",
   "Active": "アクティブ",
   "Add": "追加",
   "Add group members": "グループメンバーを追加",

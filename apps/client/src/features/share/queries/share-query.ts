@@ -74,6 +74,7 @@ export function useSharePageQuery(
 
 export function useShareForPageQuery(
   pageId: string,
+  refreshOnMount = false,
 ): UseQueryResult<IShareForPage | null, Error> {
   const query = useQuery({
     queryKey: ["share-for-page", pageId],
@@ -81,6 +82,7 @@ export function useShareForPageQuery(
     enabled: !!pageId,
     staleTime: 60 * 1000,
     retry: false,
+    refetchOnMount: refreshOnMount ? "always" : false,
   });
 
   return query;
